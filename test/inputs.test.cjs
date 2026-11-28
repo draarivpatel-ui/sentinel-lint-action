@@ -6,6 +6,11 @@ const os = require('node:os');
 const path = require('node:path');
 const fs = require('node:fs');
 
+function realpathCanonical(value) {
+  if (typeof fs.realpathSync.native === 'function') return fs.realpathSync.native(value);
+  return fs.realpathSync(value);
+}
+
 const {
   InputError,
   readInputs,
@@ -99,11 +104,11 @@ test('scan paths inside the workspace are accepted and resolved', () => {
     fs.mkdirSync(path.join(workspace, 'src', 'lib'), { recursive: true });
     fs.mkdirSync(path.join(workspace, 'lib'));
     const resolved = validateScanPath('.', workspace);
-    assert.equal(resolved, fs.realpathSync(path.resolve(workspace)));
+    assert.equal(resolved, realpathCanonical(path.resolve(workspace)));
     const nested = validateScanPath('src/lib', workspace);
-    assert.equal(nested, fs.realpathSync(path.resolve(workspace, 'src/lib')));
+    assert.equal(nested, realpathCanonical(path.resolve(workspace, 'src/lib')));
     const dotdotInside = validateScanPath('src/../lib', workspace);
-    assert.equal(dotdotInside, fs.realpathSync(path.resolve(workspace, 'lib')));
+    assert.equal(dotdotInside, realpathCanonical(path.resolve(workspace, 'lib')));
   } finally {
     fs.rmSync(workspace, { recursive: true, force: true });
   }
@@ -147,7 +152,7 @@ test('a scan root symlink staying inside the real workspace root is accepted', (
     fs.mkdirSync(path.join(workspace, 'real-target'));
     const type = process.platform === 'win32' ? 'junction' : 'dir';
     fs.symlinkSync(path.join(workspace, 'real-target'), path.join(workspace, 'linked-inside'), type);
-    assert.equal(validateScanPath('linked-inside', workspace), fs.realpathSync(path.join(workspace, 'real-target')));
+    assert.equal(validateScanPath('linked-inside', workspace), realpathCanonical(path.join(workspace, 'real-target')));
   } finally {
     fs.rmSync(workspace, { recursive: true, force: true });
   }
