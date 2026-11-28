@@ -195,4 +195,4 @@ function extractTar(tarBuffer, targetDir) {
   return { files, directories, bytes };
 }
 
-module.exports = { UntarError, extractTar, safeSegments, parsePax };
+module.exports = { UntarError, extractTar, safeSegments, parsePax, MAX_FILE_BYTES, MAX_TOTAL_BYTES, MAX_ENTRIES };

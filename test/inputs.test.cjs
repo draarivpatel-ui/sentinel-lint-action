@@ -14,6 +14,7 @@ const {
   validateFormat,
   validateFailOnFindings,
   validateScanPath,
+  isSameOrDescendantExact,
 } = require('../src/inputs.cjs');
 
 test('default inputs match the action manifest', () => {
@@ -95,12 +96,14 @@ test('fail-on-findings parses strict boolean strings', () => {
 test('scan paths inside the workspace are accepted and resolved', () => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-inputs-'));
   try {
+    fs.mkdirSync(path.join(workspace, 'src', 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(workspace, 'lib'));
     const resolved = validateScanPath('.', workspace);
-    assert.equal(resolved, path.resolve(workspace));
+    assert.equal(resolved, fs.realpathSync(path.resolve(workspace)));
     const nested = validateScanPath('src/lib', workspace);
-    assert.equal(nested, path.resolve(workspace, 'src/lib'));
+    assert.equal(nested, fs.realpathSync(path.resolve(workspace, 'src/lib')));
     const dotdotInside = validateScanPath('src/../lib', workspace);
-    assert.equal(dotdotInside, path.resolve(workspace, 'lib'));
+    assert.equal(dotdotInside, fs.realpathSync(path.resolve(workspace, 'lib')));
   } finally {
     fs.rmSync(workspace, { recursive: true, force: true });
   }
@@ -114,6 +117,46 @@ test('scan paths escaping the workspace are rejected', () => {
     assert.throws(() => validateScanPath(path.resolve(workspace, '..', 'outside'), workspace), InputError);
     const root = path.parse(workspace).root;
     assert.throws(() => validateScanPath(root, workspace), InputError);
+  } finally {
+    fs.rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test('a scan root symlink escaping the real workspace root is rejected', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-inputs-link-'));
+  const workspace = path.join(parent, 'workspace');
+  const outside = path.join(parent, 'outside');
+  fs.mkdirSync(workspace);
+  fs.mkdirSync(outside);
+  try {
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside the workspace');
+    const type = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(outside, path.join(workspace, 'linked-outside'), type);
+    assert.throws(
+      () => validateScanPath('linked-outside', workspace),
+      (error) => error instanceof InputError && /real workspace root/.test(error.message),
+    );
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('a scan root symlink staying inside the real workspace root is accepted', () => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-inputs-link-'));
+  try {
+    fs.mkdirSync(path.join(workspace, 'real-target'));
+    const type = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(path.join(workspace, 'real-target'), path.join(workspace, 'linked-inside'), type);
+    assert.equal(validateScanPath('linked-inside', workspace), fs.realpathSync(path.join(workspace, 'real-target')));
+  } finally {
+    fs.rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test('scan paths that do not exist are rejected before install', () => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-inputs-'));
+  try {
+    assert.throws(() => validateScanPath('missing', workspace), InputError);
   } finally {
     fs.rmSync(workspace, { recursive: true, force: true });
   }
@@ -139,4 +182,13 @@ test('a sibling directory with a shared name prefix is not inside the workspace'
   } finally {
     fs.rmSync(parent, { recursive: true, force: true });
   }
+});
+
+test('windows canonical containment does not fold case-differing sibling components', () => {
+  const base = 'C:\\workspaces\\repo';
+  assert.equal(isSameOrDescendantExact(base, base, 'win32'), true);
+  assert.equal(isSameOrDescendantExact('C:\\workspaces\\repo\\package', base, 'win32'), true);
+  assert.equal(isSameOrDescendantExact('C:\\workspaces\\Repo\\secrets', base, 'win32'), false);
+  assert.equal(isSameOrDescendantExact('C:\\workspaces\\repo\\Case\\secrets', 'C:\\workspaces\\repo\\case', 'win32'), false);
+  assert.equal(isSameOrDescendantExact('D:\\workspaces\\repo\\package', base, 'win32'), false);
 });

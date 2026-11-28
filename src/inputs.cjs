@@ -9,6 +9,7 @@
  * fails before npm or sentinel-lint ever runs.
  */
 
+const fs = require('node:fs');
 const path = require('node:path');
 
 class InputError extends Error {
@@ -111,6 +112,41 @@ function validateFailOnFindings(value) {
   return lowered === 'true';
 }
 
+function splitCanonicalPath(value, pathParser) {
+  const absolute = pathParser.resolve(value);
+  const parsed = pathParser.parse(absolute);
+  const remainder = absolute.slice(parsed.root.length);
+  const segments = remainder.length === 0 ? [] : remainder.split(pathParser.sep).filter((segment) => segment.length > 0);
+  return { root: parsed.root, segments };
+}
+
+function windowsRootIdentity(root) {
+  const normalized = root.replace(/\//g, '\\');
+  const match = normalized.match(/^(\\\\\?\\)?([A-Za-z]:)(\\+)$/);
+  if (match) return (match[1] || '') + match[2].toUpperCase() + match[3];
+  return normalized;
+}
+
+function isSameOrDescendantExact(candidate, base, platform = process.platform) {
+  const pathParser = platform === 'win32' ? path.win32 : path.posix;
+  const candidateIdentity = splitCanonicalPath(candidate, pathParser);
+  const baseIdentity = splitCanonicalPath(base, pathParser);
+  if (candidateIdentity.root.length === 0 || baseIdentity.root.length === 0) return false;
+  const candidateRoot = platform === 'win32' ? windowsRootIdentity(candidateIdentity.root) : candidateIdentity.root;
+  const baseRoot = platform === 'win32' ? windowsRootIdentity(baseIdentity.root) : baseIdentity.root;
+  if (candidateRoot !== baseRoot) return false;
+  if (candidateIdentity.segments.length < baseIdentity.segments.length) return false;
+  for (let index = 0; index < baseIdentity.segments.length; index += 1) {
+    if (candidateIdentity.segments[index] !== baseIdentity.segments[index]) return false;
+  }
+  return true;
+}
+
+function realpathCanonical(value) {
+  if (typeof fs.realpathSync.native === 'function') return fs.realpathSync.native(value);
+  return fs.realpathSync(value);
+}
+
 /**
  * Resolve the scan path inside the workspace and reject anything that
  * escapes it. The scan target of a repository scanning action is always part
@@ -121,9 +157,12 @@ function validateFailOnFindings(value) {
  * resolution, so a `..\..` traversal payload cannot slip past validation on
  * posix runners while still being a separator on Windows runners.
  *
- * The containment check compares path segments through the platform path
- * parser rather than raw string prefixes, so `workspace-evil` siblings do
- * not pass and on Windows the comparison is case insensitive.
+ * The first containment check compares path segments through the platform
+ * path parser rather than raw string prefixes, so `workspace-evil` siblings
+ * do not pass. The security decision is then repeated on canonical real
+ * paths with exact component identity, so case-differing entries on a
+ * case-sensitive Windows directory never compare equal. If exact ancestor
+ * identity cannot be established, validation fails closed.
  *
  * @param {string} inputPath
  * @param {string} workspace
@@ -148,16 +187,38 @@ function validateScanPath(inputPath, workspace) {
   const resolved = path.resolve(root, canonical);
 
   const normalize = (value) => (process.platform === 'win32' ? value.toLowerCase() : value);
-  const rootNorm = normalize(root);
-  const resolvedNorm = normalize(resolved);
-  const inside = resolvedNorm === rootNorm || resolvedNorm.startsWith(rootNorm + path.sep);
-  if (!inside) {
+  const isInside = (candidate, base) => {
+    const relative = path.relative(normalize(base), normalize(candidate));
+    return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+  };
+  if (!isInside(resolved, root)) {
     throw new InputError(
       `path "${inputPath}" resolves outside the workspace root; ` +
         'parent traversal and absolute paths outside the checkout are rejected',
     );
   }
-  return resolved;
+
+  let realRoot;
+  try {
+    realRoot = realpathCanonical(root);
+  } catch {
+    throw new InputError('workspace root does not exist or cannot be canonicalized; cannot validate the scan path');
+  }
+  let realScanPath;
+  try {
+    realScanPath = realpathCanonical(resolved);
+  } catch {
+    throw new InputError(
+      `path "${inputPath}" does not exist or cannot be canonicalized; scan paths must exist inside the workspace root`,
+    );
+  }
+  if (!isSameOrDescendantExact(realScanPath, realRoot, process.platform)) {
+    throw new InputError(
+      `path "${inputPath}" resolves outside the real workspace root through a symlink or junction; ` +
+        'scan path escapes are rejected',
+    );
+  }
+  return realScanPath;
 }
 
 /**
@@ -186,4 +247,5 @@ module.exports = {
   validateFormat,
   validateFailOnFindings,
   validateScanPath,
+  isSameOrDescendantExact,
 };
