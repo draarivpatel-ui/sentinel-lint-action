@@ -67,7 +67,7 @@ private repositories and is good practice everywhere.
 | Input | Default | Description |
 | --- | --- | --- |
 | `version` | `0.2.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
-| `path` | `.` | Directory or file to scan, relative to the workspace root. Paths resolving outside the workspace are rejected. |
+| `path` | `.` | Existing directory or file to scan, relative to the workspace root. Paths resolving outside the real workspace, including through symlinks, are rejected. |
 | `severity` | `warning` | Minimum severity that fails the step: `info`, `warning`, `error` or `critical`. These are the exact severities of the sentinel-lint CLI. |
 | `format` | `sarif` | Report format written into the workspace: `text`, `json` or `sarif`. |
 | `fail-on-findings` | `true` | When `true` the step fails if any finding reaches the severity threshold. |
@@ -128,10 +128,28 @@ string with shell metacharacters fails validation before npm ever runs.
 ## Security
 
 See [SECURITY.md](SECURITY.md). In short: inputs are validated against
-allowlists, no shell is ever invoked, the scanner tarball is verified against
-registry integrity metadata before extraction, and SARIF artifact URIs are
-sanitized so a hostile scan target cannot publish absolute host paths into
-code scanning alerts.
+allowlists, scan paths are confined to the real workspace after symlink
+resolution, no shell is ever invoked, the scanner tarball is verified against
+registry integrity metadata before extraction, gzip expansion is byte-counted
+against the tar size cap before parsing, trailing non-padding bytes after the
+gzip payload are rejected, and SARIF artifact URIs are sanitized so a hostile
+scan target cannot publish absolute host paths into code scanning alerts.
+
+The scan path is checked when inputs are read and again immediately before
+scanner launch, after the asynchronous package install has completed. This
+rejects a path that was safe at input validation but was swapped during
+installation. Canonical containment uses exact real path component identity.
+It does not fold case, so entries that differ only by case on a case-sensitive
+Windows directory remain distinct; if exact ancestor identity cannot be
+established, validation fails closed.
+
+The action does not snapshot the checkout. A pathname cannot be made immune
+to a write that happens after the final validation but before the scanner
+opens every file, so the workspace must stay stable for the lifetime of the
+step. Do not run another job, script or process that writes into the same
+checkout concurrently. Use a fresh `actions/checkout` per job, or provide
+external filesystem isolation or a snapshot when concurrent writers are in
+scope.
 
 ## Contributing
 

@@ -81,6 +81,15 @@ async function run(env) {
 
     const jsonReportPath = path.join(tempDir, 'scan-report.json');
     const binPath = path.join(packageRoot, 'bin', 'sentinel-lint.mjs');
+    try {
+      scanPath = validateScanPath(inputs.scanPathInput, workspace);
+    } catch (err) {
+      if (err instanceof InputError) {
+        error(`invalid input at scan launch: ${err.message}`);
+        return 1;
+      }
+      throw err;
+    }
     let scan;
     try {
       scan = runScan({

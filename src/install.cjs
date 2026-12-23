@@ -18,7 +18,7 @@ const zlib = require('node:zlib');
 const { createHash } = require('node:crypto');
 
 const { RegistryError, fetchDistInfo, getBuffer } = require('./registry.cjs');
-const { UntarError, extractTar } = require('./untar.cjs');
+const { UntarError, extractTar, MAX_TOTAL_BYTES } = require('./untar.cjs');
 
 class InstallError extends Error {
   constructor(message) {
@@ -63,6 +63,58 @@ function verifyIntegrity(tarball, integrity, shasum) {
   throw new InstallError('the registry metadata carries neither an integrity value nor a shasum; refusing to install');
 }
 
+function gunzipTarballBounded(tarball, maxOutputBytes = MAX_TOTAL_BYTES) {
+  return new Promise((resolve, reject) => {
+    const gunzip = zlib.createGunzip();
+    const chunks = [];
+    let outputBytes = 0;
+    let settled = false;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      gunzip.destroy();
+      reject(error);
+    };
+    gunzip.on('data', (chunk) => {
+      if (settled) return;
+      outputBytes += chunk.length;
+      if (outputBytes > maxOutputBytes) {
+        fail(new InstallError(`the downloaded tarball decompresses beyond the ${maxOutputBytes} byte tar size cap`));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    gunzip.once('error', () => {
+      fail(new InstallError('the downloaded tarball is not valid gzip data'));
+    });
+    gunzip.once('end', () => {
+      if (settled) return;
+      const consumed = gunzip.bytesWritten;
+      if (!Number.isSafeInteger(consumed) || consumed < 0 || consumed > tarball.length) {
+        fail(new InstallError('could not verify how much compressed tarball data the gzip decoder consumed'));
+        return;
+      }
+      if (consumed < tarball.length) {
+        const trailing = tarball.subarray(consumed);
+        if (trailing.some((byte) => byte !== 0)) {
+          fail(new InstallError('the downloaded tarball has trailing garbage after the gzip payload'));
+          return;
+        }
+      }
+      let tarBuffer;
+      try {
+        tarBuffer = Buffer.concat(chunks, outputBytes);
+      } catch {
+        fail(new InstallError('the downloaded tarball could not be assembled within the tar size cap'));
+        return;
+      }
+      settled = true;
+      resolve(tarBuffer);
+    });
+    gunzip.end(tarball);
+  });
+}
+
 /**
  * Install sentinel-lint at an exact version into an isolated directory.
  *
@@ -102,12 +154,7 @@ async function installSentinelLint({ version, installDir }) {
 
   verifyIntegrity(tarball, dist.integrity, dist.shasum);
 
-  let tarBuffer;
-  try {
-    tarBuffer = zlib.gunzipSync(tarball);
-  } catch {
-    throw new InstallError('the downloaded tarball is not valid gzip data');
-  }
+  const tarBuffer = await gunzipTarballBounded(tarball);
 
   fs.mkdirSync(installDir, { recursive: true });
   try {
