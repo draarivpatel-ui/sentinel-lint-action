@@ -52,6 +52,7 @@ jobs:
         env:
           FINDINGS_COUNT: ${{ steps.selftest.outputs.findings-count }}
           SARIF_FILE: ${{ steps.selftest.outputs.sarif-file }}
+          SCAN_COMPLETE: ${{ steps.selftest.outputs.scan-complete }}
         run: node scripts/verify-action-selftest.cjs
 
   self-test-fail-mode:

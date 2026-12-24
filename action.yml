@@ -1,5 +1,5 @@
 name: sentinel-lint-action
-description: Zero-dependency security linter for GitHub Actions workflows and MCP configs with SARIF 2.1.0 output.
+description: Zero-dependency security linter for CI, MCP, agent, container, Kubernetes and supply-chain files with SARIF output.
 author: draarivpatel-ui
 branding:
   icon: shield
@@ -12,7 +12,7 @@ inputs:
       Strict semver is enforced, so ranges, tags and arbitrary strings are
       rejected before anything executes.
     required: false
-    default: '0.2.0'
+    default: '0.6.0'
   path:
     description: >-
       Directory or file to scan, relative to the workspace root. Paths that
@@ -35,8 +35,9 @@ inputs:
     default: 'sarif'
   fail-on-findings:
     description: >-
-      When true the step fails if any finding reaches the severity threshold.
-      When false the scan is informational and the step stays green.
+      When true the step fails if any finding reaches the severity threshold
+      or the scan is incomplete. When false the scan is informational and the
+      step stays green; scan-complete still reports incomplete coverage.
     required: false
     default: 'true'
 
@@ -49,6 +50,10 @@ outputs:
     description: >-
       Absolute path of the SARIF 2.1.0 file when format is sarif, empty
       otherwise. Pass this to github/codeql-action/upload-sarif.
+  scan-complete:
+    description: >-
+      true when every file and rule could be checked, false when the scan
+      ended incomplete.
 
 runs:
   using: node20

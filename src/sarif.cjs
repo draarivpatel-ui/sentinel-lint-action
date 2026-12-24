@@ -5,10 +5,12 @@
  * SARIF 2.1.0 log in pure zero-dependency Node.js.
  *
  * The JSON report carries every field a SARIF consumer needs: the tool
- * version, the active rule metadata (id, title, severity, category, CWE) and
- * each finding with its repository relative file, 1-based line and column,
- * message and remediation text. The conversion is deterministic: findings
- * keep their scan order and rule ordering follows the report.
+ * version, the active rule metadata (id, title, severity, category, CWE and
+ * OWASP tags), each finding with its repository relative file, 1-based line
+ * and column, message, remediation text and related evidence, and the scan
+ * diagnostics and completeness state. The conversion is deterministic:
+ * findings keep their scan order and rules are sorted like the scanner's own
+ * SARIF reporter.
  */
 
 const { createHash } = require('node:crypto');
@@ -16,6 +18,7 @@ const { createHash } = require('node:crypto');
 const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
 const SARIF_VERSION = '2.1.0';
 const INFORMATION_URI = 'https://github.com/draarivpatel-ui/sentinel-lint';
+const REPOSITORY_URI = '.sentinelrc.json';
 
 class ReportError extends Error {
   constructor(message) {
@@ -42,7 +45,8 @@ const SECURITY_SEVERITY = Object.freeze({
  * Encode a repository relative path as a SARIF artifact URI. The result is
  * always relative: drive letters, leading slashes and dot segments are
  * removed so a malformed or hostile finding cannot publish an absolute host
- * path into a SARIF log attached to a code scanning alert.
+ * path into a SARIF log attached to a code scanning alert. An empty result is
+ * the repository wide configuration path, matching the scanner's own SARIF.
  * @param {string} filePath
  * @returns {string}
  */
@@ -55,7 +59,7 @@ function artifactUri(filePath) {
     .split('/')
     .filter((segment) => segment !== '' && segment !== '.' && segment !== '..')
     .map((segment) => encodeURIComponent(segment));
-  return segments.length === 0 ? '.' : segments.join('/');
+  return segments.length === 0 ? REPOSITORY_URI : segments.join('/');
 }
 
 /**
@@ -70,38 +74,106 @@ function fingerprintFor(finding) {
   return createHash('sha256').update(material, 'utf8').digest('hex').slice(0, 32);
 }
 
-function sarifRule(rule) {
+/** Viewers turn "[text](target)" in a message into a link. */
+function messageText(text) {
+  return String(text).replace(/\]\(/g, '] (');
+}
+
+function taxonomyTag(value) {
+  return String(value)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function sarifHelpUri(docsUrl) {
+  if (typeof docsUrl !== 'string' || docsUrl.length === 0) return null;
+  try {
+    return new URL(docsUrl).href;
+  } catch {
+    return `${INFORMATION_URI}/blob/main/${docsUrl}`;
+  }
+}
+
+function positiveLine(value) {
+  return Number.isInteger(value) && value >= 1 ? value : 1;
+}
+
+function sarifLocation(entry) {
+  const region = {
+    startLine: positiveLine(entry.line),
+    startColumn: positiveLine(entry.column),
+  };
+  if (Number.isInteger(entry.endLine) && entry.endLine >= region.startLine) region.endLine = entry.endLine;
+  if (Number.isInteger(entry.endColumn) && entry.endColumn >= 1) region.endColumn = entry.endColumn;
+  return {
+    physicalLocation: {
+      artifactLocation: { uri: artifactUri(entry.file || '.') },
+      region,
+    },
+  };
+}
+
+function sarifRule(rule, fallbackDocsUrl, fallbackFix) {
+  const category = rule.category || 'repo';
+  const tags = new Set(['security', category]);
+  if (typeof rule.cwe === 'string' && rule.cwe.startsWith('CWE-')) {
+    tags.add(`cwe-${rule.cwe.slice(4).toLowerCase()}`);
+  }
+  const owasp = Array.isArray(rule.owasp) ? rule.owasp : [];
+  for (const entry of owasp) {
+    const tag = taxonomyTag(entry);
+    if (tag.length > 0) tags.add(`owasp-${tag}`);
+  }
+
+  const securitySeverity =
+    typeof rule.securitySeverity === 'string' && /^\d+(?:\.\d+)?$/.test(rule.securitySeverity)
+      ? rule.securitySeverity
+      : SECURITY_SEVERITY[rule.severity] || '4.0';
   const descriptor = {
     id: rule.id,
     name: String(rule.id).replace(/[^A-Za-z0-9]+/g, '_'),
     shortDescription: { text: rule.title || rule.id },
     defaultConfiguration: { level: LEVEL_BY_SEVERITY[rule.severity] || 'warning' },
     properties: {
-      tags: ['security', rule.category || 'repo'],
+      tags: [...tags],
       precision: 'high',
-      'security-severity': SECURITY_SEVERITY[rule.severity] || '4.0',
+      'security-severity': securitySeverity,
     },
   };
+  const rationale = typeof rule.rationale === 'string' ? rule.rationale : '';
+  const fix = typeof rule.fix === 'string' && rule.fix.length > 0 ? rule.fix : fallbackFix;
+  if (rationale.length > 0) {
+    descriptor.fullDescription = { text: rationale };
+    descriptor.help = { text: fix ? `${rationale}\n\nRemediation: ${fix}` : rationale };
+  } else if (fix) {
+    descriptor.help = { text: `Remediation: ${fix}` };
+  }
+  const helpUri = sarifHelpUri(rule.docsUrl || fallbackDocsUrl);
+  if (helpUri !== null) descriptor.helpUri = helpUri;
   if (rule.cwe) descriptor.properties.cwe = rule.cwe;
+  if (owasp.length > 0) descriptor.properties.owasp = [...owasp];
   return descriptor;
 }
 
 function sarifResult(finding, ruleIndex) {
+  const relatedLocations = (Array.isArray(finding.related) ? finding.related : [])
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry, index) => {
+      const location = {
+        id: index + 1,
+        ...sarifLocation(entry),
+        message: { text: messageText(entry.message || '') },
+      };
+      if (entry.kind !== undefined) location.properties = { kind: String(entry.kind) };
+      return location;
+    });
+
   const result = {
     ruleId: finding.ruleId,
     level: LEVEL_BY_SEVERITY[finding.severity] || 'warning',
-    message: { text: finding.message },
-    locations: [
-      {
-        physicalLocation: {
-          artifactLocation: { uri: artifactUri(finding.file || '.') },
-          region: {
-            startLine: Math.max(1, finding.line || 1),
-            startColumn: Math.max(1, finding.column || 1),
-          },
-        },
-      },
-    ],
+    message: { text: messageText(finding.message) },
+    locations: [sarifLocation(finding)],
     partialFingerprints: {
       'sentinelLintFindingHash/v1': fingerprintFor(finding),
     },
@@ -111,6 +183,8 @@ function sarifResult(finding, ruleIndex) {
     },
   };
   if (ruleIndex !== undefined) result.ruleIndex = ruleIndex;
+  if (finding.baselineState !== undefined) result.baselineState = finding.baselineState;
+  if (relatedLocations.length > 0) result.relatedLocations = relatedLocations;
   if (finding.cwe) result.properties.cwe = finding.cwe;
   if (finding.fix) result.properties.fix = finding.fix;
   return result;
@@ -134,10 +208,44 @@ function jsonReportToSarif(report) {
     throw new ReportError('the scan report is missing its findings or rules arrays');
   }
 
+  const rules = [...report.rules].sort((left, right) => {
+    const leftId = String(left && left.id);
+    const rightId = String(right && right.id);
+    return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+  });
   const ruleIndexById = new Map();
-  report.rules.forEach((rule, index) => {
+  rules.forEach((rule, index) => {
     if (!ruleIndexById.has(rule.id)) ruleIndexById.set(rule.id, index);
   });
+
+  const docsUrlByRuleId = new Map();
+  const fixByRuleId = new Map();
+  for (const finding of report.findings) {
+    if (!finding || typeof finding !== 'object') continue;
+    if (typeof finding.docsUrl === 'string' && !docsUrlByRuleId.has(finding.ruleId)) {
+      docsUrlByRuleId.set(finding.ruleId, finding.docsUrl);
+    }
+    if (typeof finding.fix === 'string' && finding.fix.length > 0 && !fixByRuleId.has(finding.ruleId)) {
+      fixByRuleId.set(finding.ruleId, finding.fix);
+    }
+  }
+
+  const summary = report.summary && typeof report.summary === 'object' ? report.summary : {};
+  const incomplete = Array.isArray(report.incomplete)
+    ? report.incomplete.filter((reason) => reason && typeof reason === 'object')
+    : [];
+  const diagnostics = Array.isArray(report.diagnostics)
+    ? report.diagnostics.filter((diagnostic) => diagnostic && typeof diagnostic === 'object')
+    : [];
+  const complete = incomplete.length === 0 && summary.complete !== false;
+  const ruleErrors = Number.isInteger(summary.ruleErrors) && summary.ruleErrors >= 0 ? summary.ruleErrors : 0;
+  const incompleteKeys = new Set(incomplete.map((reason) => `${reason.code}|${reason.message}`));
+  const notifications = diagnostics.map((diagnostic) => ({
+    level: incompleteKeys.has(`${diagnostic.code}|${diagnostic.message}`) ? 'error' : 'warning',
+    message: { text: messageText(diagnostic.message || '') },
+    descriptor: { id: String(diagnostic.code || 'diagnostic') },
+    properties: { ...(diagnostic.ruleId === undefined ? {} : { ruleId: diagnostic.ruleId }) },
+  }));
 
   return {
     $schema: SARIF_SCHEMA,
@@ -149,10 +257,31 @@ function jsonReportToSarif(report) {
             name: 'sentinel-lint',
             version: report.tool && report.tool.version ? report.tool.version : 'unknown',
             informationUri: INFORMATION_URI,
-            rules: report.rules.map(sarifRule),
+            rules: rules.map((rule) => sarifRule(
+              rule,
+              docsUrlByRuleId.get(rule.id),
+              fixByRuleId.get(rule.id),
+            )),
           },
         },
+        invocations: [
+          {
+            executionSuccessful: ruleErrors === 0 && complete,
+            endTimeUtc: new Date(0).toISOString(),
+            toolExecutionNotifications: notifications,
+            properties: {
+              filesScanned: Number.isInteger(summary.filesScanned) ? summary.filesScanned : 0,
+              complete,
+              suppressed: Number.isInteger(summary.suppressed) ? summary.suppressed : 0,
+            },
+          },
+        ],
         results: report.findings.map((finding) => sarifResult(finding, ruleIndexById.get(finding.ruleId))),
+        properties: {
+          severityCounts: { ...(summary.bySeverity && typeof summary.bySeverity === 'object' ? summary.bySeverity : {}) },
+          suppressed: Number.isInteger(summary.suppressed) ? summary.suppressed : 0,
+          ...(report.baseline && typeof report.baseline === 'object' ? { baseline: report.baseline } : {}),
+        },
       },
     ],
   };

@@ -21,6 +21,14 @@ function compareFindings(a, b) {
   return String(a.ruleId) < String(b.ruleId) ? -1 : 1;
 }
 
+function locationFor(entry) {
+  return entry.file ? `${entry.file}:${entry.line}:${entry.column}` : 'repository';
+}
+
+function diagnosticKey(entry) {
+  return `${entry.code}|${entry.ruleId || ''}|${entry.message}`;
+}
+
 /**
  * Render the report as plain text with a trailing newline.
  * @param {object} report parsed sentinel-lint JSON report
@@ -49,12 +57,44 @@ function renderTextReport(report) {
     }
   }
 
+  const incomplete = Array.isArray(report.incomplete)
+    ? report.incomplete.filter((reason) => reason && typeof reason === 'object')
+    : [];
+  if (incomplete.length > 0 || summary.complete === false) {
+    if (incomplete.length === 0) {
+      lines.push('incomplete scan: at least one part could not be checked, but the report did not name a reason');
+    } else {
+      lines.push(`incomplete scan: ${incomplete.length} ${incomplete.length === 1 ? 'part' : 'parts'} could not be checked`);
+      for (const reason of incomplete) lines.push(`  ${reason.code}: ${reason.message}`);
+    }
+    lines.push('');
+  }
+
   const findings = [...report.findings].sort(compareFindings);
   for (const finding of findings) {
-    const location = finding.file ? `${finding.file}:${finding.line}:${finding.column}` : 'repository';
-    lines.push(`${finding.severity}  ${finding.ruleId}  ${location}`);
+    lines.push(`${finding.severity}  ${finding.ruleId}  ${locationFor(finding)}`);
     lines.push(`  ${finding.message}`);
     if (finding.fix) lines.push(`  fix: ${finding.fix}`);
+    if (Array.isArray(finding.related)) {
+      for (const entry of finding.related) {
+        if (!entry || typeof entry !== 'object') continue;
+        const kind = entry.kind ? ` [${entry.kind}]` : '';
+        lines.push(`  related${kind}: ${locationFor(entry)}${entry.message ? `  ${entry.message}` : ''}`);
+      }
+    }
+    lines.push('');
+  }
+
+  const incompleteKeys = new Set(incomplete.map((reason) => diagnosticKey(reason)));
+  const diagnostics = (Array.isArray(report.diagnostics) ? report.diagnostics : []).filter(
+    (diagnostic) => diagnostic && typeof diagnostic === 'object' && !incompleteKeys.has(diagnosticKey(diagnostic)),
+  );
+  if (diagnostics.length > 0) {
+    lines.push(`diagnostics: ${diagnostics.length}`);
+    for (const diagnostic of diagnostics) {
+      const rule = diagnostic.ruleId ? ` (${diagnostic.ruleId})` : '';
+      lines.push(`  ${diagnostic.code}${rule}: ${diagnostic.message}`);
+    }
     lines.push('');
   }
 

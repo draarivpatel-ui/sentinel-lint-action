@@ -13,11 +13,11 @@ const {
 
 /**
  * A representative scan report in the exact reportVersion 1 shape produced
- * by the published sentinel-lint 0.2.0 scanner.
+ * by the published sentinel-lint 0.6.0 scanner.
  */
 function sampleReport() {
   return {
-    tool: { name: 'sentinel-lint', version: '0.2.0' },
+    tool: { name: 'sentinel-lint', version: '0.6.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 1,
@@ -25,6 +25,7 @@ function sampleReport() {
       suppressed: 0,
       ruleErrors: 0,
       diagnostics: 0,
+      complete: true,
       bySeverity: { info: 0, warning: 1, error: 1, critical: 0 },
     },
     findings: [
@@ -49,17 +50,30 @@ function sampleReport() {
         line: 3,
         column: 10,
         message: 'child_process.exec receives a command assembled from interpolated data.',
+        related: [
+          {
+            file: 'evil.mjs',
+            line: 1,
+            column: 10,
+            endLine: 1,
+            endColumn: 28,
+            message: 'interpolated data enters the command here',
+            kind: 'source',
+          },
+        ],
         fix: 'Use execFile or spawn with an argument array.',
         docsUrl: 'docs/rules.md#repochild-process-injection',
       },
     ],
     diagnostics: [],
+    incomplete: [],
     rules: [
       {
         id: 'repo/missing-security-policy',
         severity: 'warning',
         category: 'repo',
         cwe: null,
+        owasp: [],
         title: 'repository has no security policy',
       },
       {
@@ -67,6 +81,7 @@ function sampleReport() {
         severity: 'error',
         category: 'repo',
         cwe: 'CWE-78',
+        owasp: ['A03:2021-Injection'],
         title: 'child process command injection',
       },
     ],
@@ -81,7 +96,7 @@ test('the conversion produces a valid SARIF 2.1.0 envelope', () => {
   assert.equal(sarif.runs.length, 1);
   const run = sarif.runs[0];
   assert.equal(run.tool.driver.name, 'sentinel-lint');
-  assert.equal(run.tool.driver.version, '0.2.0');
+  assert.equal(run.tool.driver.version, '0.6.0');
   assert.equal(run.tool.driver.informationUri, 'https://github.com/draarivpatel-ui/sentinel-lint');
   assert.ok(Array.isArray(run.tool.driver.rules));
   assert.ok(Array.isArray(run.results));
@@ -128,6 +143,7 @@ test('severity levels map exactly like the upstream scanner reporter', () => {
 test('ruleIndex points at the matching driver rule', () => {
   const sarif = jsonReportToSarif(sampleReport());
   const rules = sarif.runs[0].tool.driver.rules;
+  assert.deepEqual(rules.map((rule) => rule.id), ['repo/child-process-injection', 'repo/missing-security-policy']);
   for (const result of sarif.runs[0].results) {
     assert.equal(rules[result.ruleIndex].id, result.ruleId);
   }
@@ -137,8 +153,7 @@ test('repo level findings without a file still produce a valid location', () => 
   const sarif = jsonReportToSarif(sampleReport());
   const repoFinding = sarif.runs[0].results.find((r) => r.ruleId === 'repo/missing-security-policy');
   const uri = repoFinding.locations[0].physicalLocation.artifactLocation.uri;
-  assert.equal(typeof uri, 'string');
-  assert.ok(uri.length > 0);
+  assert.equal(uri, '.sentinelrc.json');
   assert.ok(!uri.startsWith('/'));
 });
 
@@ -148,7 +163,7 @@ test('hostile paths cannot escape into absolute artifact URIs', () => {
   assert.equal(artifactUri('C:\\Windows\\system32'), 'Windows/system32');
   assert.equal(artifactUri('src/some file.mjs'), 'src/some%20file.mjs');
   assert.ok(!artifactUri('..').startsWith('/'));
-  assert.equal(artifactUri('..'), '.');
+  assert.equal(artifactUri('..'), '.sentinelrc.json');
 });
 
 test('fingerprints are stable and independent of the line number', () => {
@@ -164,6 +179,84 @@ test('serialization round trips as parseable JSON with a trailing newline', () =
   assert.ok(text.endsWith('\n'));
   const parsed = JSON.parse(text);
   assert.equal(parsed.version, '2.1.0');
+});
+
+test('related evidence becomes SARIF relatedLocations', () => {
+  const sarif = jsonReportToSarif(sampleReport());
+  const result = sarif.runs[0].results.find((entry) => entry.ruleId === 'repo/child-process-injection');
+  assert.ok(Array.isArray(result.relatedLocations));
+  assert.equal(result.relatedLocations.length, 1);
+  const related = result.relatedLocations[0];
+  assert.equal(related.id, 1);
+  assert.equal(related.physicalLocation.artifactLocation.uri, 'evil.mjs');
+  assert.equal(related.physicalLocation.region.startLine, 1);
+  assert.equal(related.physicalLocation.region.endColumn, 28);
+  assert.equal(related.message.text, 'interpolated data enters the command here');
+  assert.equal(related.properties.kind, 'source');
+});
+
+test('rule metadata carries help links, severity, CWE and OWASP tags', () => {
+  const sarif = jsonReportToSarif(sampleReport());
+  const rule = sarif.runs[0].tool.driver.rules.find((entry) => entry.id === 'repo/child-process-injection');
+  assert.equal(rule.defaultConfiguration.level, 'error');
+  assert.equal(rule.helpUri, 'https://github.com/draarivpatel-ui/sentinel-lint/blob/main/docs/rules.md#repochild-process-injection');
+  assert.equal(rule.properties.cwe, 'CWE-78');
+  assert.equal(rule.help.text, 'Remediation: Use execFile or spawn with an argument array.');
+  assert.equal(rule.properties['security-severity'], '7.0');
+  assert.ok(rule.properties.tags.includes('cwe-78'));
+  assert.ok(rule.properties.tags.includes('owasp-a03-2021-injection'));
+  assert.deepEqual(rule.properties.owasp, ['A03:2021-Injection']);
+});
+
+test('new rule categories pass through to rule tags and result properties', () => {
+  const report = sampleReport();
+  report.rules[1].category = 'supply-chain';
+  report.findings[1].category = 'supply-chain';
+  const sarif = jsonReportToSarif(report);
+  const rule = sarif.runs[0].tool.driver.rules.find((entry) => entry.id === 'repo/child-process-injection');
+  const result = sarif.runs[0].results.find((entry) => entry.ruleId === 'repo/child-process-injection');
+  assert.ok(rule.properties.tags.includes('supply-chain'));
+  assert.equal(result.properties.category, 'supply-chain');
+});
+
+test('incomplete scans set executionSuccessful false and diagnostics become notifications', () => {
+  const report = sampleReport();
+  const reason = { code: 'file-limit', message: 'stopped after 1 files; 2 files were not read' };
+  report.summary.complete = false;
+  report.summary.diagnostics = 2;
+  report.incomplete = [reason];
+  report.diagnostics = [reason, { code: 'yaml-syntax', ruleId: 'k8s/privileged-container', message: 'the rest was still read' }];
+
+  const sarif = jsonReportToSarif(report);
+  const invocation = sarif.runs[0].invocations[0];
+  assert.equal(invocation.executionSuccessful, false);
+  assert.equal(invocation.properties.complete, false);
+  const incompleteNotification = invocation.toolExecutionNotifications.find((entry) => entry.descriptor.id === 'file-limit');
+  assert.equal(incompleteNotification.level, 'error');
+  assert.match(incompleteNotification.message.text, /stopped after 1 files/);
+  const diagnostic = invocation.toolExecutionNotifications.find((entry) => entry.descriptor.id === 'yaml-syntax');
+  assert.equal(diagnostic.level, 'warning');
+  assert.equal(diagnostic.properties.ruleId, 'k8s/privileged-container');
+});
+
+test('a complete scan sets executionSuccessful true', () => {
+  const sarif = jsonReportToSarif(sampleReport());
+  assert.equal(sarif.runs[0].invocations[0].executionSuccessful, true);
+  assert.equal(sarif.runs[0].invocations[0].properties.complete, true);
+});
+
+test('a scanner 0.2.0 report without the new fields still converts', () => {
+  const report = sampleReport();
+  report.tool.version = '0.2.0';
+  delete report.summary.complete;
+  delete report.incomplete;
+  for (const finding of report.findings) delete finding.related;
+  for (const rule of report.rules) delete rule.owasp;
+
+  const sarif = jsonReportToSarif(report);
+  assert.equal(sarif.runs[0].invocations[0].executionSuccessful, true);
+  assert.equal(sarif.runs[0].invocations[0].properties.complete, true);
+  for (const result of sarif.runs[0].results) assert.equal(result.relatedLocations, undefined);
 });
 
 test('unsupported or malformed reports are rejected', () => {
