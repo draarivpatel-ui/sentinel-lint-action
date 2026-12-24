@@ -21,7 +21,7 @@ up, test and propose changes.
 
 ## Setup
 
-The only requirement is Node.js 20 or newer with npm. There is nothing to
+The only requirement is Node.js 22 or newer with npm. There is nothing to
 install:
 
 ```sh
@@ -32,7 +32,7 @@ npm test
 
 ## Test suite
 
-Run the suite with `npm test` (which is `node --test test/`).
+Run the suite with `npm test`.
 
 - `test/inputs.test.cjs` covers input parsing and validation.
 - `test/injection.test.cjs` covers adversarial command-injection and
