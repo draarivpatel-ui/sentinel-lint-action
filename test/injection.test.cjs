@@ -101,7 +101,7 @@ test('the scan module passes fail-on as a literal validated value', () => {
 
 test('workflow files never interpolate inputs into shell script lines', () => {
   const action = fs.readFileSync(path.join(__dirname, '..', 'action.yml'), 'utf8');
-  assert.ok(!action.includes('run:'), 'the node20 action must not contain shell run steps');
+  assert.ok(!action.includes('run:'), 'the node24 action must not contain shell run steps');
   const workflowsDir = path.join(__dirname, '..', '.github', 'workflows');
   for (const file of fs.readdirSync(workflowsDir)) {
     const content = fs.readFileSync(path.join(workflowsDir, file), 'utf8');

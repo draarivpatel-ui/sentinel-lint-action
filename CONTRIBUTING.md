@@ -5,7 +5,7 @@ up, test and propose changes.
 
 ## Ground rules
 
-- **Zero runtime dependencies.** The action runs in the GitHub `node20`
+- **Zero runtime dependencies.** The action runs in the GitHub `node24`
   runtime straight from the sources in this repository. Do not add npm
   dependencies; if a capability seems to need one, implement it in the
   zero-dependency style of the existing modules or open an issue first.

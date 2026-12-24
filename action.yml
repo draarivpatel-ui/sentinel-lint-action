@@ -56,5 +56,5 @@ outputs:
       ended incomplete.
 
 runs:
-  using: node20
+  using: node24
   main: src/main.cjs
