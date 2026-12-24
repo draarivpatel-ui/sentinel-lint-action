@@ -22,11 +22,12 @@ class ScanError extends Error {
 }
 
 /**
- * Exit codes of the real sentinel-lint CLI, verified against the published
- * 0.2.0 package: 0 clean, 1 findings at or above the fail threshold,
- * 2 usage or configuration error, 3 internal error.
+ * Exit codes of the real sentinel-lint CLI: 0 clean, 1 findings at or above
+ * the fail threshold, 2 usage or configuration error, 3 internal error, and
+ * 4 for an incomplete scan since sentinel-lint 0.5.1. Findings win over
+ * incompleteness, so exit code 1 can still carry incomplete scan reasons.
  */
-const SCAN_EXIT = Object.freeze({ ok: 0, findings: 1, usage: 2, internal: 3 });
+const SCAN_EXIT = Object.freeze({ ok: 0, findings: 1, usage: 2, internal: 3, incomplete: 4 });
 
 /**
  * Run one sentinel-lint scan and capture its JSON report.
@@ -81,7 +82,7 @@ function runScan({ binPath, scanPath, severity, failOnFindings, jsonReportPath, 
       `sentinel-lint exited with code ${exitCode} (${exitCode === SCAN_EXIT.usage ? 'usage or configuration error' : 'internal error'}): ${stderr.slice(0, 2000)}`,
     );
   }
-  if (exitCode !== SCAN_EXIT.ok && exitCode !== SCAN_EXIT.findings) {
+  if (exitCode !== SCAN_EXIT.ok && exitCode !== SCAN_EXIT.findings && exitCode !== SCAN_EXIT.incomplete) {
     throw new ScanError(`sentinel-lint exited with unexpected code ${exitCode}: ${stderr.slice(0, 2000)}`);
   }
 
@@ -98,6 +99,63 @@ function runScan({ binPath, scanPath, severity, failOnFindings, jsonReportPath, 
     throw new ScanError('the scan report is not valid JSON');
   }
   return { exitCode, stderr, report };
+}
+
+function oneLine(value) {
+  return String(value)
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/##\[/g, '## [')
+    .trim();
+}
+
+/**
+ * Return the incomplete scan reasons of a JSON report. Older scanners do not
+ * have the field, so absence means an empty list rather than a malformed
+ * report.
+ * @param {object} report
+ * @returns {object[]}
+ */
+function incompleteReasons(report) {
+  if (!report || !Array.isArray(report.incomplete)) return [];
+  return report.incomplete.filter((reason) => reason && typeof reason === 'object');
+}
+
+/**
+ * Whether the scan checked everything. Exit code 4 is authoritative even if
+ * a malformed report omits its reason list; older reports without the new
+ * fields count as complete.
+ * @param {object} report
+ * @param {number} exitCode
+ * @returns {boolean}
+ */
+function scanIsComplete(report, exitCode) {
+  if (exitCode === SCAN_EXIT.incomplete) return false;
+  if (incompleteReasons(report).length > 0) return false;
+  if (report && report.summary && report.summary.complete === false) return false;
+  return true;
+}
+
+/**
+ * Format incomplete scan reasons for one workflow log annotation. At most ten
+ * reasons are inlined, matching the scanner CLI; the report always carries
+ * the complete list.
+ * @param {object[]} reasons
+ * @returns {string}
+ */
+function describeIncomplete(reasons) {
+  if (!Array.isArray(reasons) || reasons.length === 0) {
+    return 'scan incomplete: at least one part could not be checked, but the report did not name a reason';
+  }
+  const parts = reasons.slice(0, 10).map((reason) => {
+    const code = oneLine(reason.code || 'unknown');
+    const message = oneLine(reason.message || 'no detail supplied');
+    return `${code}: ${message}`;
+  });
+  const more = reasons.length > 10 ? `; ... ${reasons.length - 10} more` : '';
+  return (
+    `scan incomplete: ${reasons.length} ${reasons.length === 1 ? 'part' : 'parts'} could not be checked: ` +
+    `${parts.join('; ')}${more}`
+  ).slice(0, 2000);
 }
 
 /**
@@ -119,4 +177,12 @@ function findingsCount(report) {
   throw new ScanError('the scan report has neither a summary count nor a findings array');
 }
 
-module.exports = { ScanError, SCAN_EXIT, runScan, findingsCount };
+module.exports = {
+  ScanError,
+  SCAN_EXIT,
+  runScan,
+  findingsCount,
+  incompleteReasons,
+  scanIsComplete,
+  describeIncomplete,
+};

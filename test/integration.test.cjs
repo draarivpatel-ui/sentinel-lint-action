@@ -18,15 +18,14 @@ const { installSentinelLint } = require('../src/install.cjs');
 const { jsonReportToSarif } = require('../src/sarif.cjs');
 
 const SKIP = process.env.SENTINEL_ACTION_SKIP_NETWORK === '1';
-const FIXTURE = path.join(__dirname, 'fixtures', 'vulnerable');
+const VULNERABLE_FIXTURE = path.join(__dirname, 'fixtures', 'vulnerable');
+const INCOMPLETE_FIXTURE = path.join(__dirname, 'fixtures', 'incomplete');
+const RELATED_FIXTURE = path.join(__dirname, 'fixtures', 'related');
 
-function makeWorkspace() {
+function makeWorkspace(fixture = VULNERABLE_FIXTURE) {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-workspace-'));
   const target = path.join(workspace, 'target');
-  fs.mkdirSync(target);
-  for (const file of fs.readdirSync(FIXTURE)) {
-    fs.copyFileSync(path.join(FIXTURE, file), path.join(target, file));
-  }
+  fs.cpSync(fixture, target, { recursive: true });
   return workspace;
 }
 
@@ -36,7 +35,6 @@ function makeEnv(workspace, overrides) {
     env: {
       GITHUB_WORKSPACE: workspace,
       GITHUB_OUTPUT: outputFile,
-      INPUT_VERSION: '0.2.0',
       INPUT_PATH: 'target',
       INPUT_SEVERITY: 'warning',
       INPUT_FORMAT: 'sarif',
@@ -60,10 +58,10 @@ function readOutputs(outputFile) {
 test('the exact published package installs into an isolated prefix', { skip: SKIP }, async () => {
   const installDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-install-'));
   try {
-    const root = await installSentinelLint({ version: '0.2.0', installDir });
+    const root = await installSentinelLint({ version: '0.6.0', installDir });
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     assert.equal(manifest.name, 'sentinel-lint');
-    assert.equal(manifest.version, '0.2.0');
+    assert.equal(manifest.version, '0.6.0');
     assert.ok(fs.existsSync(path.join(root, 'bin', 'sentinel-lint.mjs')));
   } finally {
     fs.rmSync(installDir, { recursive: true, force: true });
@@ -81,6 +79,7 @@ test('full action run with format sarif produces valid SARIF 2.1.0 and correct o
   const outputs = readOutputs(outputFile);
   const count = Number(outputs.get('findings-count'));
   assert.ok(Number.isInteger(count) && count >= 1, 'the vulnerable fixture must produce findings');
+  assert.equal(outputs.get('scan-complete'), 'true');
 
   const sarifFile = outputs.get('sarif-file');
   assert.ok(sarifFile.length > 0);
@@ -92,6 +91,8 @@ test('full action run with format sarif produces valid SARIF 2.1.0 and correct o
   assert.equal(sarif.$schema, 'https://json.schemastore.org/sarif-2.1.0.json');
   assert.equal(sarif.runs.length, 1);
   assert.equal(sarif.runs[0].tool.driver.name, 'sentinel-lint');
+  assert.equal(sarif.runs[0].tool.driver.rules.length, 55);
+  assert.equal(sarif.runs[0].invocations[0].executionSuccessful, true);
   assert.equal(sarif.runs[0].results.length, count);
   for (const result of sarif.runs[0].results) {
     assert.equal(typeof result.ruleId, 'string');
@@ -131,12 +132,111 @@ test('full action run with format text writes a readable report', { skip: SKIP }
   assert.ok(/finding|findings/.test(text));
 });
 
+test('an incomplete scan writes SARIF, outputs scan-complete false and fails with findings visible', { skip: SKIP }, async (t) => {
+  const workspace = makeWorkspace(INCOMPLETE_FIXTURE);
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const { env, outputFile } = makeEnv(workspace, {
+    INPUT_FORMAT: 'sarif',
+    INPUT_SEVERITY: 'critical',
+    'INPUT_FAIL-ON-FINDINGS': 'true',
+  });
+
+  const code = await run(env);
+  assert.equal(code, 1, 'the scan is incomplete, so the step must fail even though no critical finding was reached');
+
+  const outputs = readOutputs(outputFile);
+  assert.equal(outputs.get('scan-complete'), 'false');
+  const count = Number(outputs.get('findings-count'));
+  assert.ok(count >= 1, 'the warning finding in the scanned workflow must still be reported');
+
+  const sarif = JSON.parse(fs.readFileSync(outputs.get('sarif-file'), 'utf8'));
+  assert.equal(sarif.runs[0].results.length, count);
+  assert.equal(sarif.runs[0].invocations[0].executionSuccessful, false);
+  assert.equal(sarif.runs[0].invocations[0].properties.complete, false);
+  assert.ok(
+    sarif.runs[0].invocations[0].toolExecutionNotifications.some(
+      (entry) => entry.descriptor.id === 'file-limit' && entry.level === 'error',
+    ),
+    'the incomplete scan reason must become an error notification',
+  );
+});
+
+test('fail-on-findings false keeps an incomplete scan green while preserving its state', { skip: SKIP }, async (t) => {
+  const workspace = makeWorkspace(INCOMPLETE_FIXTURE);
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const { env, outputFile } = makeEnv(workspace, {
+    INPUT_FORMAT: 'json',
+    INPUT_SEVERITY: 'critical',
+    'INPUT_FAIL-ON-FINDINGS': 'false',
+  });
+
+  const code = await run(env);
+  assert.equal(code, 0);
+
+  const outputs = readOutputs(outputFile);
+  assert.equal(outputs.get('scan-complete'), 'false');
+  const report = JSON.parse(fs.readFileSync(outputs.get('report-file'), 'utf8'));
+  assert.equal(report.summary.complete, false);
+  assert.ok(report.incomplete.some((entry) => entry.code === 'file-limit'));
+  assert.ok(report.findings.length >= 1, 'findings and incomplete coverage must both be present');
+});
+
+test('real related evidence and correlation categories survive the SARIF conversion', { skip: SKIP }, async (t) => {
+  const workspace = makeWorkspace(RELATED_FIXTURE);
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const { env, outputFile } = makeEnv(workspace, { INPUT_FORMAT: 'sarif', 'INPUT_FAIL-ON-FINDINGS': 'false' });
+
+  const code = await run(env);
+  assert.equal(code, 0);
+
+  const outputs = readOutputs(outputFile);
+  assert.equal(outputs.get('scan-complete'), 'true');
+  const sarif = JSON.parse(fs.readFileSync(outputs.get('sarif-file'), 'utf8'));
+  const chain = sarif.runs[0].results.find((entry) => entry.ruleId === 'chain/ci-to-agent-escalation');
+  assert.ok(chain, 'the fixture must produce the repository correlation finding');
+  assert.ok(Array.isArray(chain.relatedLocations) && chain.relatedLocations.length >= 2);
+  assert.ok(
+    chain.relatedLocations.some(
+      (entry) => entry.physicalLocation.artifactLocation.uri === 'CLAUDE.md' && entry.properties.kind === 'agent/remote-shell',
+    ),
+  );
+  assert.ok(
+    chain.relatedLocations.some(
+      (entry) => entry.physicalLocation.artifactLocation.uri === '.github/workflows/ci.yml' &&
+        entry.properties.kind === 'workflow/write-all-permissions',
+    ),
+  );
+  const rule = sarif.runs[0].tool.driver.rules.find((entry) => entry.id === chain.ruleId);
+  assert.ok(rule.properties.tags.includes('chain'));
+  assert.equal(typeof rule.helpUri, 'string');
+  assert.ok(rule.helpUri.startsWith('https://github.com/draarivpatel-ui/sentinel-lint/blob/main/docs/rules.md#'));
+});
+
+test('an explicit older scanner version keeps working', { skip: SKIP }, async (t) => {
+  const workspace = makeWorkspace();
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const { env, outputFile } = makeEnv(workspace, {
+    INPUT_VERSION: '0.2.0',
+    INPUT_FORMAT: 'json',
+    'INPUT_FAIL-ON-FINDINGS': 'false',
+  });
+
+  const code = await run(env);
+  assert.equal(code, 0);
+
+  const outputs = readOutputs(outputFile);
+  assert.equal(outputs.get('scan-complete'), 'true');
+  const report = JSON.parse(fs.readFileSync(outputs.get('report-file'), 'utf8'));
+  assert.equal(report.tool.version, '0.2.0');
+  assert.equal(report.reportVersion, 1);
+});
+
 test('converted SARIF matches the native scanner SARIF in result count and rule ids', { skip: SKIP }, async (t) => {
   const workspace = makeWorkspace();
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
 
   const installDir = path.join(workspace, 'install');
-  const root = await installSentinelLint({ version: '0.2.0', installDir });
+  const root = await installSentinelLint({ version: '0.6.0', installDir });
   const bin = path.join(root, 'bin', 'sentinel-lint.mjs');
   const target = path.join(workspace, 'target');
 
@@ -160,6 +260,10 @@ test('converted SARIF matches the native scanner SARIF in result count and rule 
   const nativeLevels = native.runs[0].results.map((r) => r.level).sort();
   const convertedLevels = converted.runs[0].results.map((r) => r.level).sort();
   assert.deepEqual(convertedLevels, nativeLevels);
+  assert.equal(
+    converted.runs[0].invocations[0].executionSuccessful,
+    native.runs[0].invocations[0].executionSuccessful,
+  );
 });
 
 test('a malicious version input fails before any install or scan', { skip: SKIP }, async (t) => {

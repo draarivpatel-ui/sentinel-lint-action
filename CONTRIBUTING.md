@@ -5,7 +5,7 @@ up, test and propose changes.
 
 ## Ground rules
 
-- **Zero runtime dependencies.** The action runs in the GitHub `node20`
+- **Zero runtime dependencies.** The action runs in the GitHub `node24`
   runtime straight from the sources in this repository. Do not add npm
   dependencies; if a capability seems to need one, implement it in the
   zero-dependency style of the existing modules or open an issue first.
@@ -21,7 +21,7 @@ up, test and propose changes.
 
 ## Setup
 
-The only requirement is Node.js 20 or newer with npm. There is nothing to
+The only requirement is Node.js 22 or newer with npm. There is nothing to
 install:
 
 ```sh
@@ -32,7 +32,7 @@ npm test
 
 ## Test suite
 
-Run the suite with `npm test` (which is `node --test test/`).
+Run the suite with `npm test`.
 
 - `test/inputs.test.cjs` covers input parsing and validation.
 - `test/injection.test.cjs` covers adversarial command-injection and

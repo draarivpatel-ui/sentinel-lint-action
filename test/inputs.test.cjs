@@ -24,11 +24,26 @@ const {
 
 test('default inputs match the action manifest', () => {
   const inputs = readInputs({});
-  assert.equal(inputs.version, '0.2.0');
+  assert.equal(inputs.version, '0.6.0');
   assert.equal(inputs.scanPathInput, '.');
   assert.equal(inputs.severity, 'warning');
   assert.equal(inputs.format, 'sarif');
   assert.equal(inputs.failOnFindings, true);
+});
+
+test('the default scanner version agrees across code, action.yml and README', () => {
+  const inputs = readInputs({});
+  const action = fs.readFileSync(path.join(__dirname, '..', 'action.yml'), 'utf8');
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+  assert.ok(action.includes(`default: '${inputs.version}'`), 'action.yml uses a different default version');
+  assert.ok(readme.includes(`\`version\` | \`${inputs.version}\``), 'README uses a different default version');
+});
+
+test('the action manifest and README advertise the scan completeness output', () => {
+  const action = fs.readFileSync(path.join(__dirname, '..', 'action.yml'), 'utf8');
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+  assert.ok(action.includes('scan-complete:'), 'action.yml does not declare scan-complete');
+  assert.ok(readme.includes('`scan-complete`'), 'README does not document scan-complete');
 });
 
 test('explicit inputs are read from INPUT_ environment variables', () => {
@@ -60,7 +75,7 @@ test('hyphenated input names arrive with hyphens preserved, the exact runner beh
 });
 
 test('valid semver versions are accepted', () => {
-  for (const version of ['0.2.0', '1.0.0', '2.1.3-alpha.1', '1.0.0+build.5', '10.20.30']) {
+  for (const version of ['0.2.0', '0.6.0', '1.0.0', '2.1.3-alpha.1', '1.0.0+build.5', '10.20.30']) {
     assert.equal(validateVersion(version), version);
   }
 });

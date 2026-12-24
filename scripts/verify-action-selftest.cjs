@@ -3,8 +3,8 @@
 /**
  * CI helper: verify the outputs of the action running against its own
  * vulnerable fixture inside the real GitHub Actions runner. Reads
- * FINDINGS_COUNT and SARIF_FILE from the environment and exits non-zero on
- * any mismatch.
+ * FINDINGS_COUNT, SARIF_FILE and SCAN_COMPLETE from the environment and exits
+ * non-zero on any mismatch.
  */
 
 const fs = require('node:fs');
@@ -16,9 +16,12 @@ function fail(message) {
 
 const countRaw = process.env.FINDINGS_COUNT || '';
 const sarifFile = process.env.SARIF_FILE || '';
+const scanComplete = process.env.SCAN_COMPLETE || '';
 
 const count = Number(countRaw);
-if (!Number.isInteger(count) || count < 1) {
+if (scanComplete !== 'true') {
+  fail(`scan-complete must be true for the complete vulnerable fixture, got "${scanComplete}"`);
+} else if (!Number.isInteger(count) || count < 1) {
   fail(`findings-count must be a positive integer for the vulnerable fixture, got "${countRaw}"`);
 } else if (!sarifFile) {
   fail('sarif-file output is empty');

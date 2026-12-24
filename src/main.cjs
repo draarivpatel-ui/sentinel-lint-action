@@ -7,7 +7,7 @@
  * tarball with sha512 integrity verification into an isolated directory, run
  * one scan in the machine readable JSON format, render the requested report
  * format in pure zero-dependency Node.js, publish step outputs, and fail the
- * step exactly when the scanner says findings reached the fail threshold.
+ * step when findings reach the fail threshold or the scan is incomplete.
  */
 
 const fs = require('node:fs');
@@ -16,7 +16,15 @@ const path = require('node:path');
 
 const { InputError, readInputs, validateScanPath } = require('./inputs.cjs');
 const { InstallError, installSentinelLint } = require('./install.cjs');
-const { ScanError, SCAN_EXIT, runScan, findingsCount } = require('./scan.cjs');
+const {
+  ScanError,
+  SCAN_EXIT,
+  runScan,
+  findingsCount,
+  incompleteReasons,
+  scanIsComplete,
+  describeIncomplete,
+} = require('./scan.cjs');
 const { ReportError, jsonReportToSarif, serializeSarif } = require('./sarif.cjs');
 const { renderTextReport } = require('./report-text.cjs');
 const { info, error, notice, writeOutput } = require('./output.cjs');
@@ -109,6 +117,8 @@ async function run(env) {
     }
 
     const count = findingsCount(scan.report);
+    const incomplete = incompleteReasons(scan.report);
+    const complete = scanIsComplete(scan.report, scan.exitCode);
 
     const reportBasename = REPORT_BASENAMES[inputs.format];
     const reportFile = path.join(workspace, reportBasename);
@@ -133,6 +143,7 @@ async function run(env) {
     writeOutput(env, 'findings-count', String(count));
     writeOutput(env, 'report-file', reportFile);
     writeOutput(env, 'sarif-file', inputs.format === 'sarif' ? reportFile : '');
+    writeOutput(env, 'scan-complete', complete ? 'true' : 'false');
 
     const summary = scan.report.summary || {};
     info(
@@ -141,15 +152,34 @@ async function run(env) {
         `report written to ${reportBasename}`,
     );
 
+    let failed = false;
     if (scan.exitCode === SCAN_EXIT.findings) {
       error(
         `sentinel-lint found findings at or above the "${inputs.severity}" severity threshold; ` +
           'see the report file for details',
       );
-      return 1;
+      failed = true;
     }
 
-    notice(`scan completed: ${count} findings, none at or above the "${inputs.severity}" fail threshold`);
+    if (!complete) {
+      const message = `sentinel-lint ${describeIncomplete(incomplete)}`;
+      if (inputs.failOnFindings) {
+        error(message);
+        failed = true;
+      } else {
+        notice(message);
+      }
+    }
+    if (failed) return 1;
+
+    if (!complete) {
+      notice(
+        `scan finished: ${count} findings, none at or above the "${inputs.severity}" fail threshold; ` +
+          'the step stays green because fail-on-findings is false',
+      );
+    } else {
+      notice(`scan completed: ${count} findings, none at or above the "${inputs.severity}" fail threshold`);
+    }
     return 0;
   } finally {
     try {

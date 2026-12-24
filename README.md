@@ -21,6 +21,15 @@ straight into GitHub code scanning.
   zero-dependency tar parser. No package manager or lifecycle script ever
   executes, on any operating system.
 
+## Choosing an action
+
+The scanner repository also publishes its own composite action as
+`uses: draarivpatel-ui/sentinel-lint@v0.6.0`, documented in
+`docs/GITHUB_ACTION.md` there. Use the scanner's action for its native
+inputs, step summaries and baseline support; use this action when you want
+this repository's independently pinned scanner install, simple
+`fail-on-findings` interface and zero-dependency report conversion.
+
 ## Usage
 
 ```yaml
@@ -56,8 +65,9 @@ jobs:
 ```
 
 Set `fail-on-findings` to `'true'` (the default) to fail the workflow when
-any finding reaches the severity threshold. Keep it `'false'` while adopting
-the action so code scanning collects results without blocking merges.
+any finding reaches the severity threshold or the scan is incomplete. Keep it
+`'false'` while adopting the action so code scanning collects results without
+blocking merges.
 
 The `security-events: write` permission is required for the SARIF upload on
 private repositories and is good practice everywhere.
@@ -66,11 +76,11 @@ private repositories and is good practice everywhere.
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `version` | `0.2.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
+| `version` | `0.6.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
 | `path` | `.` | Existing directory or file to scan, relative to the workspace root. Paths resolving outside the real workspace, including through symlinks, are rejected. |
 | `severity` | `warning` | Minimum severity that fails the step: `info`, `warning`, `error` or `critical`. These are the exact severities of the sentinel-lint CLI. |
 | `format` | `sarif` | Report format written into the workspace: `text`, `json` or `sarif`. |
-| `fail-on-findings` | `true` | When `true` the step fails if any finding reaches the severity threshold. |
+| `fail-on-findings` | `true` | When `true` the step fails if any finding reaches the severity threshold or the scan is incomplete. |
 
 ## Outputs
 
@@ -79,6 +89,7 @@ private repositories and is good practice everywhere.
 | `findings-count` | Total number of findings reported by the scan. |
 | `report-file` | Absolute path of the report file written into the workspace. |
 | `sarif-file` | Absolute path of the SARIF 2.1.0 file when `format` is `sarif`, empty otherwise. |
+| `scan-complete` | `true` when every file and rule could be checked, `false` when the scan ended incomplete. |
 
 ## Report formats
 
@@ -86,24 +97,36 @@ The action runs one scan in the scanner's machine readable JSON format and
 renders the requested report from it in pure zero-dependency Node.js:
 
 - `sarif` writes `sentinel-lint.sarif`, a valid SARIF 2.1.0 log with rule
-  metadata, severity levels, CWE tags, repository-relative artifact URIs and
+  metadata, severity levels, CWE and OWASP tags, related evidence, scan
+  diagnostics and completeness state, repository-relative artifact URIs and
   stable partial fingerprints, ready for `github/codeql-action/upload-sarif`.
 - `json` writes `sentinel-lint-report.json`, the scanner's own machine
   readable report (reportVersion 1).
 - `text` writes `sentinel-lint-report.txt`, a deterministic plain text report
-  for build logs and artifacts.
+  for build logs and artifacts, including related evidence, incomplete scan
+  reasons and diagnostics.
+
+## Incomplete scans
+
+Since scanner version 0.5.1, a scan that could not check every file or rule
+exits with code 4. With the default `fail-on-findings: 'true'` this action
+still writes the report and outputs first, then fails the step with a log
+message that names the incomplete scan reasons. A scan can have findings and
+incomplete coverage at the same time, and both are shown in the report and
+the log. With `fail-on-findings: 'false'` the step stays green, while the
+report and the `scan-complete` output still show that the scan was incomplete.
 
 ## What sentinel-lint scans for
 
 `sentinel-lint` is a plugin-first, zero-dependency security policy linter.
-Its built-in rules cover GitHub Actions workflow risks such as
+Its 55 built-in rules cover GitHub Actions workflow risks such as
 `pull_request_target` checkouts of untrusted code and script injection
-through untrusted context interpolation, repository hygiene such as missing
-security policies, dependency and supply-chain shapes, and MCP configuration
-weaknesses, mapped to CWE identifiers including CWE-78, CWE-79, CWE-94,
-CWE-95, CWE-200, CWE-272, CWE-319, CWE-732, CWE-798, CWE-829 and CWE-1357.
-See the [scanner repository](https://github.com/draarivpatel-ui/sentinel-lint)
-for the full rule list.
+through untrusted context interpolation, AI-agent instruction risks, MCP
+configuration weaknesses, Dockerfiles and Compose files, Kubernetes manifests
+and Helm charts, CircleCI configuration, dependency and supply-chain shapes,
+repository hygiene, and repository-level correlation findings. See the
+[scanner repository](https://github.com/draarivpatel-ui/sentinel-lint) for
+the full rule list.
 
 ## Scanning a subdirectory
 
@@ -119,11 +142,12 @@ for the full rule list.
 ```yaml
 - uses: draarivpatel-ui/sentinel-lint-action@v1
   with:
-    version: 0.2.0
+    version: 0.6.0
 ```
 
-The version must be exact semver. An input such as `latest`, `^0.2.0` or any
-string with shell metacharacters fails validation before npm ever runs.
+The version must be exact semver. An input such as `latest`, `^0.6.0` or any
+string with shell metacharacters fails validation before npm ever runs. An
+explicit older version such as `0.2.0` still works when a migration needs it.
 
 ## Security
 

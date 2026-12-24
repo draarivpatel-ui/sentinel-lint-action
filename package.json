@@ -13,10 +13,10 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.cjs\" \"test/*.test.js\"",
     "test:fuzz": "node --test test/fuzz.test.js"
   },
   "keywords": [

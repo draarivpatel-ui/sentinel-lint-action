@@ -7,7 +7,7 @@ const { renderTextReport } = require('../src/report-text.cjs');
 
 function reportWith(findings) {
   return {
-    tool: { name: 'sentinel-lint', version: '0.2.0' },
+    tool: { name: 'sentinel-lint', version: '0.6.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 3,
@@ -47,6 +47,15 @@ test('findings render with severity, rule, location, message and fix', () => {
         line: 3,
         column: 10,
         message: 'injection risk',
+        related: [
+          {
+            file: 'evil.mjs',
+            line: 1,
+            column: 8,
+            message: 'user input enters here',
+            kind: 'source',
+          },
+        ],
         fix: 'use execFile',
         docsUrl: null,
       },
@@ -56,6 +65,7 @@ test('findings render with severity, rule, location, message and fix', () => {
   assert.ok(text.includes('error  repo/child-process-injection  evil.mjs:3:10'));
   assert.ok(text.includes('injection risk'));
   assert.ok(text.includes('fix: use execFile'));
+  assert.ok(text.includes('related [source]: evil.mjs:1:8  user input enters here'));
   assert.ok(text.includes('1 error'));
 });
 
@@ -77,6 +87,22 @@ test('repo level findings render without a file location', () => {
     ]),
   );
   assert.ok(text.includes('repo/missing-security-policy  repository'));
+});
+
+test('incomplete reasons and diagnostics render without duplicating the incomplete reason', () => {
+  const report = reportWith([]);
+  const reason = { code: 'file-limit', message: 'stopped after 1 files; 2 files were not read' };
+  report.summary.complete = false;
+  report.incomplete = [reason];
+  report.diagnostics = [reason, { code: 'yaml-syntax', ruleId: 'k8s/privileged-container', message: 'the rest was still read' }];
+
+  const text = renderTextReport(report);
+
+  assert.ok(text.includes('incomplete scan: 1 part could not be checked'));
+  assert.ok(text.includes('file-limit: stopped after 1 files'));
+  assert.ok(text.includes('diagnostics: 1'));
+  assert.ok(text.includes('yaml-syntax (k8s/privileged-container): the rest was still read'));
+  assert.equal(text.match(/file-limit: stopped/g).length, 1);
 });
 
 test('rendering is deterministic and ordered by severity', () => {

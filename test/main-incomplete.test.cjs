@@ -1,0 +1,191 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const os = require('node:os');
+const path = require('node:path');
+const fs = require('node:fs');
+
+const { SCAN_EXIT } = require('../src/scan.cjs');
+
+function reason() {
+  return { code: 'file-limit', message: 'stopped after 1 files; 2 files were not read' };
+}
+
+function report({ findings = [], incomplete = [], complete = true } = {}) {
+  return {
+    tool: { name: 'sentinel-lint', version: '0.6.0' },
+    reportVersion: 1,
+    summary: {
+      filesScanned: 1,
+      findings: findings.length,
+      suppressed: 0,
+      ruleErrors: 0,
+      diagnostics: incomplete.length,
+      complete,
+      bySeverity: {
+        info: findings.filter((finding) => finding.severity === 'info').length,
+        warning: findings.filter((finding) => finding.severity === 'warning').length,
+        error: findings.filter((finding) => finding.severity === 'error').length,
+        critical: findings.filter((finding) => finding.severity === 'critical').length,
+      },
+    },
+    findings,
+    diagnostics: incomplete,
+    incomplete,
+    rules: [
+      {
+        id: 'actions/missing-permissions',
+        severity: 'warning',
+        category: 'actions',
+        cwe: 'CWE-272',
+        owasp: ['A05:2021-Security Misconfiguration'],
+        title: 'Workflow job has no explicit GITHUB_TOKEN permissions',
+      },
+    ],
+  };
+}
+
+function warningFinding() {
+  return {
+    ruleId: 'actions/missing-permissions',
+    severity: 'warning',
+    category: 'actions',
+    cwe: 'CWE-272',
+    file: '.github/workflows/ci.yml',
+    line: 1,
+    column: 1,
+    message: 'Workflow job has no explicit GITHUB_TOKEN permissions.',
+    fix: 'Add a workflow level permissions block.',
+    docsUrl: 'docs/rules.md#actionsmissing-permissions',
+  };
+}
+
+function loadMainForScan(t, scanReport, exitCode) {
+  const installModule = require('../src/install.cjs');
+  const scanModule = require('../src/scan.cjs');
+  const originalInstall = installModule.installSentinelLint;
+  const originalRunScan = scanModule.runScan;
+
+  installModule.installSentinelLint = async ({ installDir }) => {
+    const packageRoot = path.join(installDir, 'package');
+    fs.mkdirSync(path.join(packageRoot, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(packageRoot, 'bin', 'sentinel-lint.mjs'), '// test double\n', 'utf8');
+    return packageRoot;
+  };
+  scanModule.runScan = ({ jsonReportPath }) => {
+    fs.writeFileSync(jsonReportPath, `${JSON.stringify(scanReport, null, 2)}\n`, 'utf8');
+    return { exitCode, stderr: '', report: scanReport };
+  };
+
+  const mainPath = require.resolve('../src/main.cjs');
+  delete require.cache[mainPath];
+  const main = require('../src/main.cjs');
+  t.after(() => {
+    installModule.installSentinelLint = originalInstall;
+    scanModule.runScan = originalRunScan;
+    delete require.cache[mainPath];
+  });
+  return main;
+}
+
+function makeWorkspace(t) {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-main-incomplete-'));
+  fs.mkdirSync(path.join(workspace, 'target'));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  return workspace;
+}
+
+function makeEnv(workspace, overrides = {}) {
+  const outputFile = path.join(workspace, 'github-output.txt');
+  return {
+    env: {
+      GITHUB_WORKSPACE: workspace,
+      GITHUB_OUTPUT: outputFile,
+      INPUT_VERSION: '0.6.0',
+      INPUT_PATH: 'target',
+      INPUT_SEVERITY: 'critical',
+      INPUT_FORMAT: 'sarif',
+      'INPUT_FAIL-ON-FINDINGS': 'true',
+      ...overrides,
+    },
+    outputFile,
+  };
+}
+
+function readOutputs(outputFile) {
+  const outputs = new Map();
+  for (const line of fs.readFileSync(outputFile, 'utf8').split('\n')) {
+    if (line === '') continue;
+    const eq = line.indexOf('=');
+    outputs.set(line.slice(0, eq), line.slice(eq + 1));
+  }
+  return outputs;
+}
+
+async function runCaptured(main, env) {
+  const chunks = [];
+  const originalWrite = process.stdout.write;
+  process.stdout.write = (chunk, encoding, callback) => {
+    chunks.push(String(chunk));
+    if (typeof encoding === 'function') encoding();
+    else if (typeof callback === 'function') callback();
+    return true;
+  };
+  try {
+    return { code: await main.run(env), log: chunks.join('') };
+  } finally {
+    process.stdout.write = originalWrite;
+  }
+}
+
+test('an incomplete scan fails after the report and outputs are written', async (t) => {
+  const scanReport = report({ incomplete: [reason()], complete: false });
+  const main = loadMainForScan(t, scanReport, SCAN_EXIT.incomplete);
+  const workspace = makeWorkspace(t);
+  const { env, outputFile } = makeEnv(workspace);
+
+  const { code, log } = await runCaptured(main, env);
+
+  assert.equal(code, 1);
+  const outputs = readOutputs(outputFile);
+  assert.equal(outputs.get('scan-complete'), 'false');
+  const sarifFile = outputs.get('sarif-file');
+  assert.ok(fs.existsSync(sarifFile));
+  const sarif = JSON.parse(fs.readFileSync(sarifFile, 'utf8'));
+  assert.equal(sarif.runs[0].invocations[0].executionSuccessful, false);
+  assert.match(log, /::error::sentinel-lint scan incomplete/);
+  assert.match(log, /file-limit: stopped after 1 files/);
+});
+
+test('findings and incomplete coverage are both shown when findings win the scanner exit code', async (t) => {
+  const scanReport = report({ findings: [warningFinding()], incomplete: [reason()], complete: false });
+  const main = loadMainForScan(t, scanReport, SCAN_EXIT.findings);
+  const workspace = makeWorkspace(t);
+  const { env, outputFile } = makeEnv(workspace);
+
+  const { code, log } = await runCaptured(main, env);
+
+  assert.equal(code, 1);
+  assert.match(log, /found findings at or above/);
+  assert.match(log, /scan incomplete/);
+  assert.match(log, /file-limit/);
+  const outputs = readOutputs(outputFile);
+  const sarif = JSON.parse(fs.readFileSync(outputs.get('sarif-file'), 'utf8'));
+  assert.equal(sarif.runs[0].results.length, 1);
+  assert.equal(sarif.runs[0].invocations[0].executionSuccessful, false);
+});
+
+test('fail-on-findings false keeps an incomplete scan informational but not complete', async (t) => {
+  const scanReport = report({ incomplete: [reason()], complete: false });
+  const main = loadMainForScan(t, scanReport, SCAN_EXIT.ok);
+  const workspace = makeWorkspace(t);
+  const { env, outputFile } = makeEnv(workspace, { 'INPUT_FAIL-ON-FINDINGS': 'false' });
+
+  const { code, log } = await runCaptured(main, env);
+
+  assert.equal(code, 0);
+  assert.equal(readOutputs(outputFile).get('scan-complete'), 'false');
+  assert.match(log, /::notice::sentinel-lint scan incomplete/);
+  assert.equal(log.includes('::error::'), false);
+});

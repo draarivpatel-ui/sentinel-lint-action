@@ -14,6 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        node: [22, 24]
     permissions:
       contents: read
     runs-on: ${{ matrix.os }}
@@ -21,11 +22,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          node-version: ${{ matrix.node }}
       - name: Install development dependencies
         run: npm ci
       - name: Run the test suite
-        run: node --test test/
+        run: npm test
       - name: Run property-based fuzz tests
         run: npm run test:fuzz
 
@@ -52,6 +53,7 @@ jobs:
         env:
           FINDINGS_COUNT: ${{ steps.selftest.outputs.findings-count }}
           SARIF_FILE: ${{ steps.selftest.outputs.sarif-file }}
+          SCAN_COMPLETE: ${{ steps.selftest.outputs.scan-complete }}
         run: node scripts/verify-action-selftest.cjs
 
   self-test-fail-mode:
