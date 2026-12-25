@@ -31,11 +31,12 @@ const SEVERITIES = Object.freeze(['info', 'warning', 'error', 'critical']);
 const FORMATS = Object.freeze(['text', 'json', 'sarif']);
 
 const DEFAULTS = Object.freeze({
-  version: '0.10.0',
+  version: '0.11.0',
   path: '.',
   severity: 'warning',
   format: 'sarif',
   'fail-on-findings': 'true',
+  't3-code-links': 'false',
 });
 
 /**
@@ -65,7 +66,7 @@ function validateVersion(version) {
   }
   if (!SEMVER_RE.test(version)) {
     throw new InputError(
-      `version "${version}" is not a strict semver version like 0.10.0; ` +
+      `version "${version}" is not a strict semver version like 0.11.0; ` +
         'ranges, tags, spaces and shell metacharacters are rejected',
     );
   }
@@ -108,6 +109,20 @@ function validateFailOnFindings(value) {
   const lowered = value.toLowerCase();
   if (lowered !== 'true' && lowered !== 'false') {
     throw new InputError(`fail-on-findings must be "true" or "false"; got "${value}"`);
+  }
+  return lowered === 'true';
+}
+
+/**
+ * Validate the t3-code-links toggle as a strict boolean string. When false
+ * (the default) the action writes no job summary at all.
+ * @param {string} value
+ * @returns {boolean}
+ */
+function validateT3CodeLinks(value) {
+  const lowered = value.toLowerCase();
+  if (lowered !== 'true' && lowered !== 'false') {
+    throw new InputError(`t3-code-links must be "true" or "false"; got "${value}"`);
   }
   return lowered === 'true';
 }
@@ -224,7 +239,7 @@ function validateScanPath(inputPath, workspace) {
 /**
  * Read and validate every action input from the environment.
  * @param {object} env usually process.env
- * @returns {{version: string, scanPathInput: string, severity: string, format: string, failOnFindings: boolean}}
+ * @returns {{version: string, scanPathInput: string, severity: string, format: string, failOnFindings: boolean, t3CodeLinks: boolean}}
  */
 function readInputs(env) {
   const version = validateVersion(readRawInput(env, 'version'));
@@ -232,7 +247,8 @@ function readInputs(env) {
   const severity = validateSeverity(readRawInput(env, 'severity'));
   const format = validateFormat(readRawInput(env, 'format'));
   const failOnFindings = validateFailOnFindings(readRawInput(env, 'fail-on-findings'));
-  return { version, scanPathInput, severity, format, failOnFindings };
+  const t3CodeLinks = validateT3CodeLinks(readRawInput(env, 't3-code-links'));
+  return { version, scanPathInput, severity, format, failOnFindings, t3CodeLinks };
 }
 
 module.exports = {
@@ -246,6 +262,7 @@ module.exports = {
   validateSeverity,
   validateFormat,
   validateFailOnFindings,
+  validateT3CodeLinks,
   validateScanPath,
   isSameOrDescendantExact,
 };

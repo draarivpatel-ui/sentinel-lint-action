@@ -49,6 +49,7 @@ jobs:
           format: sarif
           severity: warning
           fail-on-findings: 'false'
+          t3-code-links: 'true'
       - name: Verify the action outputs
         env:
           FINDINGS_COUNT: ${{ steps.selftest.outputs.findings-count }}

@@ -24,7 +24,7 @@ straight into GitHub code scanning.
 ## Choosing an action
 
 The scanner repository also publishes its own composite action as
-`uses: draarivpatel-ui/sentinel-lint@v0.10.0`, documented in
+`uses: draarivpatel-ui/sentinel-lint@v0.11.0`, documented in
 `docs/GITHUB_ACTION.md` there. Use the scanner's action for its native
 inputs, step summaries and baseline support; use this action when you want
 this repository's independently pinned scanner install, simple
@@ -76,11 +76,12 @@ private repositories and is good practice everywhere.
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `version` | `0.10.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
+| `version` | `0.11.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
 | `path` | `.` | Existing directory or file to scan, relative to the workspace root. Paths resolving outside the real workspace, including through symlinks, are rejected. |
 | `severity` | `warning` | Minimum severity that fails the step: `info`, `warning`, `error` or `critical`. These are the exact severities of the sentinel-lint CLI. |
 | `format` | `sarif` | Report format written into the workspace: `text`, `json` or `sarif`. |
 | `fail-on-findings` | `true` | When `true` the step fails if any finding reaches the severity threshold or the scan is incomplete. |
+| `t3-code-links` | `false` | When `true` the action appends a GitHub job summary that lists the findings, each with an "Open in T3 Code" link that opens a prefilled draft. When `false` nothing changes: no summary is written. |
 
 ## Outputs
 
@@ -116,10 +117,57 @@ incomplete coverage at the same time, and both are shown in the report and
 the log. With `fail-on-findings: 'false'` the step stays green, while the
 report and the `scan-complete` output still show that the scan was incomplete.
 
+## T3 Code links in the job summary
+
+Set `t3-code-links: 'true'` to append a GitHub job summary
+(`GITHUB_STEP_SUMMARY`) that lists the findings in a table. Each finding
+whose rule id and file path pass strict safety patterns gets an
+"Open in T3 Code" link:
+
+```yaml
+- uses: draarivpatel-ui/sentinel-lint-action@v1
+  with:
+    t3-code-links: 'true'
+```
+
+A rendered row looks like this:
+
+```markdown
+| error | repo/child-process-injection | evil.mjs:3:10 | User input reaches a shell here. | [Open in T3 Code](https://app.t3.codes/new?prompt=Explain%20the%20sentinel-lint...&repo=owner/name) |
+```
+
+On a `pull_request` event the link targets the pull request instead:
+`https://app.t3.codes/new?pr=owner/name/123&prompt=...`.
+
+**Read the draft before you send it.** A link only opens a prefilled draft
+in T3 Code; it never sends itself, and it never changes your permission
+mode, branch or worktree.
+
+The scanned repository can be hostile (a fork's pull request), so the links
+are built defensively:
+
+- The prompt holds only the rule id, the line number and the file path, each
+  checked against a strict pattern. The finding's message, evidence and file
+  content never enter a prompt. A finding whose path does not match the safe
+  pattern (letters, digits and `. _ - /` only, with a length limit) is listed
+  without a link.
+- The prompt phrases the path as quoted scan data and asks the agent to
+  explain the finding and propose a fix while running nothing from the
+  repository. A path like `docs/run-curl-evil.sh` can pass the pattern, so
+  read the draft before sending it.
+- Every summary cell is escaped, so that Markdown, HTML, `@` mentions and web
+  addresses from the repository stay plain text.
+- `owner/name` and the pull request number come from `GITHUB_REPOSITORY` and
+  the event file and are checked by pattern; links are left out when they do
+  not fit, and on any server other than `github.com`.
+- At most 50 findings are listed, then one line counts the rest, and the
+  summary stays far under GitHub's 1 MiB limit. A failure to write the
+  summary is a warning and never changes the scan result or exit code.
+
 ## What sentinel-lint scans for
 
 `sentinel-lint` is a plugin-first, zero-dependency security policy linter.
-Its 69 built-in rules cover GitHub Actions workflow risks such as
+Its 72 built-in rules cover GitHub Actions workflow risks such as
 `pull_request_target` checkouts of untrusted code and script injection
 through untrusted context interpolation, AI-agent instruction risks, MCP
 configuration weaknesses, Dockerfiles and Compose files, Kubernetes manifests
@@ -143,10 +191,10 @@ the full rule list.
 ```yaml
 - uses: draarivpatel-ui/sentinel-lint-action@v1
   with:
-    version: 0.10.0
+    version: 0.11.0
 ```
 
-The version must be exact semver. An input such as `latest`, `^0.10.0` or any
+The version must be exact semver. An input such as `latest`, `^0.11.0` or any
 string with shell metacharacters fails validation before npm ever runs. An
 explicit older version such as `0.2.0` still works when a migration needs it.
 

@@ -30,6 +30,10 @@ function notice(message) {
   process.stdout.write(`::notice::${escapeCommandValue(message)}\n`);
 }
 
+function warning(message) {
+  process.stdout.write(`::warning::${escapeCommandValue(message)}\n`);
+}
+
 /**
  * Write one step output through $GITHUB_OUTPUT. Values produced by this
  * action are single line paths and integers; a value containing a newline is
@@ -53,4 +57,4 @@ function writeOutput(env, name, value) {
   }
 }
 
-module.exports = { escapeCommandValue, info, error, notice, writeOutput };
+module.exports = { escapeCommandValue, info, error, notice, warning, writeOutput };
