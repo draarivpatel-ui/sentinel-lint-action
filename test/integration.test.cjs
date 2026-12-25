@@ -58,10 +58,10 @@ function readOutputs(outputFile) {
 test('the exact published package installs into an isolated prefix', { skip: SKIP }, async () => {
   const installDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-install-'));
   try {
-    const root = await installSentinelLint({ version: '0.6.0', installDir });
+    const root = await installSentinelLint({ version: '0.10.0', installDir });
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     assert.equal(manifest.name, 'sentinel-lint');
-    assert.equal(manifest.version, '0.6.0');
+    assert.equal(manifest.version, '0.10.0');
     assert.ok(fs.existsSync(path.join(root, 'bin', 'sentinel-lint.mjs')));
   } finally {
     fs.rmSync(installDir, { recursive: true, force: true });
@@ -91,7 +91,7 @@ test('full action run with format sarif produces valid SARIF 2.1.0 and correct o
   assert.equal(sarif.$schema, 'https://json.schemastore.org/sarif-2.1.0.json');
   assert.equal(sarif.runs.length, 1);
   assert.equal(sarif.runs[0].tool.driver.name, 'sentinel-lint');
-  assert.equal(sarif.runs[0].tool.driver.rules.length, 55);
+  assert.equal(sarif.runs[0].tool.driver.rules.length, 69);
   assert.equal(sarif.runs[0].invocations[0].executionSuccessful, true);
   assert.equal(sarif.runs[0].results.length, count);
   for (const result of sarif.runs[0].results) {
@@ -236,7 +236,7 @@ test('converted SARIF matches the native scanner SARIF in result count and rule 
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
 
   const installDir = path.join(workspace, 'install');
-  const root = await installSentinelLint({ version: '0.6.0', installDir });
+  const root = await installSentinelLint({ version: '0.10.0', installDir });
   const bin = path.join(root, 'bin', 'sentinel-lint.mjs');
   const target = path.join(workspace, 'target');
 
