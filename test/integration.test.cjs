@@ -58,10 +58,10 @@ function readOutputs(outputFile) {
 test('the exact published package installs into an isolated prefix', { skip: SKIP }, async () => {
   const installDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-install-'));
   try {
-    const root = await installSentinelLint({ version: '0.12.0', installDir });
+    const root = await installSentinelLint({ version: '0.12.1', installDir });
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     assert.equal(manifest.name, 'sentinel-lint');
-    assert.equal(manifest.version, '0.12.0');
+    assert.equal(manifest.version, '0.12.1');
     assert.ok(fs.existsSync(path.join(root, 'bin', 'sentinel-lint.mjs')));
   } finally {
     fs.rmSync(installDir, { recursive: true, force: true });
@@ -236,7 +236,7 @@ test('converted SARIF matches the native scanner SARIF in result count and rule 
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
 
   const installDir = path.join(workspace, 'install');
-  const root = await installSentinelLint({ version: '0.12.0', installDir });
+  const root = await installSentinelLint({ version: '0.12.1', installDir });
   const bin = path.join(root, 'bin', 'sentinel-lint.mjs');
   const target = path.join(workspace, 'target');
 
