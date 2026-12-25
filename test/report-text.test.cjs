@@ -7,7 +7,7 @@ const { renderTextReport } = require('../src/report-text.cjs');
 
 function reportWith(findings) {
   return {
-    tool: { name: 'sentinel-lint', version: '0.11.0' },
+    tool: { name: 'sentinel-lint', version: '0.12.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 3,
