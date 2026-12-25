@@ -24,7 +24,7 @@ straight into GitHub code scanning.
 ## Choosing an action
 
 The scanner repository also publishes its own composite action as
-`uses: draarivpatel-ui/sentinel-lint@v0.6.0`, documented in
+`uses: draarivpatel-ui/sentinel-lint@v0.10.0`, documented in
 `docs/GITHUB_ACTION.md` there. Use the scanner's action for its native
 inputs, step summaries and baseline support; use this action when you want
 this repository's independently pinned scanner install, simple
@@ -76,7 +76,7 @@ private repositories and is good practice everywhere.
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `version` | `0.6.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
+| `version` | `0.10.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
 | `path` | `.` | Existing directory or file to scan, relative to the workspace root. Paths resolving outside the real workspace, including through symlinks, are rejected. |
 | `severity` | `warning` | Minimum severity that fails the step: `info`, `warning`, `error` or `critical`. These are the exact severities of the sentinel-lint CLI. |
 | `format` | `sarif` | Report format written into the workspace: `text`, `json` or `sarif`. |
@@ -119,11 +119,12 @@ report and the `scan-complete` output still show that the scan was incomplete.
 ## What sentinel-lint scans for
 
 `sentinel-lint` is a plugin-first, zero-dependency security policy linter.
-Its 55 built-in rules cover GitHub Actions workflow risks such as
+Its 69 built-in rules cover GitHub Actions workflow risks such as
 `pull_request_target` checkouts of untrusted code and script injection
 through untrusted context interpolation, AI-agent instruction risks, MCP
 configuration weaknesses, Dockerfiles and Compose files, Kubernetes manifests
-and Helm charts, CircleCI configuration, dependency and supply-chain shapes,
+and Helm charts, CircleCI and GitLab CI configuration, Terraform files,
+dependency and supply-chain shapes,
 repository hygiene, and repository-level correlation findings. See the
 [scanner repository](https://github.com/draarivpatel-ui/sentinel-lint) for
 the full rule list.
@@ -142,10 +143,10 @@ the full rule list.
 ```yaml
 - uses: draarivpatel-ui/sentinel-lint-action@v1
   with:
-    version: 0.6.0
+    version: 0.10.0
 ```
 
-The version must be exact semver. An input such as `latest`, `^0.6.0` or any
+The version must be exact semver. An input such as `latest`, `^0.10.0` or any
 string with shell metacharacters fails validation before npm ever runs. An
 explicit older version such as `0.2.0` still works when a migration needs it.
 
