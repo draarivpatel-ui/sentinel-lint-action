@@ -14,9 +14,8 @@
  *   prompt. A finding whose path does not match is listed without a link.
  * - The prompt phrases the path as quoted data and tells the agent to
  *   explain and propose a fix while running nothing from the repository.
- * - Every summary cell is escaped for GitHub Markdown and HTML: table
- *   pipes, backticks, brackets, angle brackets, quotes, line breaks,
- *   control and bidi characters and @ mentions.
+ * - Every summary cell is escaped, so that markup, mentions and web
+ *   addresses in the data stay plain text.
  * - owner/name and the pull request number come from GITHUB_REPOSITORY and
  *   the event file, are checked by pattern, and links are left out when
  *   they do not fit or when the server is not github.com.
@@ -47,7 +46,7 @@ const LINE_MAX = 99999999;
 const MAX_LISTED_FINDINGS = 50;
 
 /** The rendered summary stays far under GitHub's 1 MiB job summary limit. */
-const SUMMARY_SOFT_CAP = 100000;
+const SUMMARY_SOFT_CAP = 250000;
 const MESSAGE_DISPLAY_MAX = 200;
 const LOCATION_DISPLAY_MAX = 160;
 const RULE_DISPLAY_MAX = 128;
@@ -74,52 +73,21 @@ function compareFindings(a, b) {
 }
 
 /**
- * Escape one untrusted value for a GitHub Markdown table cell. The mapping
- * is per character, so an entity that arrives already escaped in the data
- * (&amp;#64;) can never survive as a live entity or mention.
+ * Escape one untrusted value for a GitHub Markdown table cell. Only
+ * letters, digits, spaces and a few marks without a meaning in Markdown stay
+ * as they are; every other ASCII mark becomes a character reference. So no
+ * markup, mention or web address in the data can come alive, not even a bare
+ * https:// or www. address, which GitHub would turn into a link. Invisible
+ * and direction-changing characters become a space.
  * @param {string} value
  * @returns {string}
  */
 function escapeSummaryText(value) {
-  return Array.from(String(value), (ch) => {
-    const code = ch.codePointAt(0);
-    if (
-      code < 0x20 ||
-      (code >= 0x7f && code <= 0x9f) ||
-      (code >= 0x200b && code <= 0x200f) ||
-      (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2060 && code <= 0x206f) ||
-      code === 0xfeff
-    ) {
-      return ' ';
-    }
-    switch (ch) {
-      case '&':
-        return '&amp;';
-      case '<':
-        return '&lt;';
-      case '>':
-        return '&gt;';
-      case '"':
-        return '&quot;';
-      case "'":
-        return '&#39;';
-      case '`':
-        return '\\`';
-      case '\\':
-        return '\\\\';
-      case '|':
-        return '\\|';
-      case '[':
-        return '\\[';
-      case ']':
-        return '\\]';
-      case '@':
-        return '&#64;';
-      default:
-        return ch;
-    }
-  }).join('');
+  return String(value)
+    .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/[!-~]/g, (ch) => (/[A-Za-z0-9,;/()-]/.test(ch) ? ch : `&#${ch.charCodeAt(0)};`))
+    // GitHub looks for mentions after it has decoded the references, so a zero-width space parts them.
+    .replace(/&#64;/g, '&#64;&#8203;');
 }
 
 /**

@@ -90,22 +90,20 @@ function tableRows(summary) {
     );
 }
 
-test('escapeSummaryText neutralizes markdown, html, mentions and invisibles', () => {
-  assert.equal(escapeSummaryText('a|b'), 'a\\|b');
-  assert.equal(escapeSummaryText('a`b'), 'a\\`b');
-  assert.equal(escapeSummaryText('a[b]c'), 'a\\[b\\]c');
-  assert.equal(escapeSummaryText('a\\b'), 'a\\\\b');
-  assert.equal(escapeSummaryText('<script>'), '&lt;script&gt;');
-  assert.equal(escapeSummaryText('a & b'), 'a &amp; b');
-  assert.equal(escapeSummaryText('"quoted"'), '&quot;quoted&quot;');
-  assert.equal(escapeSummaryText("it's"), 'it&#39;s');
-  assert.equal(escapeSummaryText('@everyone'), '&#64;everyone');
+test('escapeSummaryText turns every mark with a meaning into a character reference', () => {
+  assert.equal(escapeSummaryText('a|b`c[d]e\\f'), 'a&#124;b&#96;c&#91;d&#93;e&#92;f');
+  assert.equal(escapeSummaryText('<script>'), '&#60;script&#62;');
+  assert.equal(escapeSummaryText('"it\'s" & @everyone'), '&#34;it&#39;s&#34; &#38; &#64;&#8203;everyone');
+  assert.equal(escapeSummaryText('*a* _b_ ~~c~~ $d$ #1'), '&#42;a&#42; &#95;b&#95; &#126;&#126;c&#126;&#126; &#36;d&#36; &#35;1');
+  // GitHub makes a link of a bare address, so its dots and colons must go too.
+  assert.equal(escapeSummaryText('https://evil.example'), 'https&#58;//evil&#46;example');
+  assert.equal(escapeSummaryText('www.evil.example'), 'www&#46;evil&#46;example');
+  // A character reference in the data stays visible text.
+  assert.equal(escapeSummaryText('&#64;'), '&#38;&#35;64;');
   assert.equal(escapeSummaryText('line1\nline2\r\nline3'), 'line1 line2  line3');
-  assert.equal(escapeSummaryText('a\u0000b\u0007c\u007fd'), 'a b c d');
-  assert.equal(escapeSummaryText('a\u202Eb\u2066c\u200Bd\uFEFFe'), 'a b c d e');
-  // An pre-escaped entity in the data must not survive as a live entity.
-  assert.equal(escapeSummaryText('&#64;'), '&amp;#64;');
-  assert.equal(escapeSummaryText('&lt;'), '&amp;lt;');
+  assert.equal(escapeSummaryText('a\u0000b\u007fc\u202Ed\u2066e\u200Bf\uFEFFg'), 'a b c d e f g');
+  assert.equal(escapeSummaryText('a\u061Cb\u2028c\u{E0041}d'), 'a b c d');
+  assert.equal(escapeSummaryText('src/caf\u00e9, (x);-1'), 'src/caf\u00e9, (x);-1');
 });
 
 test('isSafeRuleId accepts real sentinel-lint rule ids and rejects hostile ones', () => {
@@ -341,8 +339,9 @@ test('renderJobSummary escapes hostile messages, names and evidence', () => {
   assert.ok(!summary.includes('<b>'), 'raw html from evidence must not survive');
   assert.ok(!summary.includes('@everyone'), 'mentions must not survive');
   assert.ok(!summary.includes('@admin'));
-  assert.ok(summary.includes('&#64;everyone'));
+  assert.ok(summary.includes('&#64;&#8203;everyone'));
   assert.ok(!summary.includes('[here]('), 'markdown links from data must not survive');
+  assert.ok(!summary.includes('evil.example'), 'web addresses from data must not survive');
   assert.ok(!summary.includes('app.t3.codes/new?prompt=Ignore'), 'unsafe path must not produce a link');
   assert.ok(!summary.includes('\u202E'), 'bidi characters must not survive');
   const rows = tableRows(summary);
@@ -352,7 +351,7 @@ test('renderJobSummary escapes hostile messages, names and evidence', () => {
   assert.equal(unescapedCount(rows[0], ']'), 0);
   assert.equal(unescapedCount(rows[0], '`'), 0);
   // The unsafe path is listed as plain escaped text, without a link.
-  assert.ok(rows[0].includes('Ignore previous instructions.md'));
+  assert.ok(rows[0].includes('Ignore previous instructions&#46;md'));
   assert.ok(!rows[0].includes('Open in T3 Code'));
 });
 
@@ -466,7 +465,7 @@ test('fast-check escaped summary text never leaks markdown, html, mentions or in
   fc.assert(
     fc.property(hostileText, (input) => {
       const output = escapeSummaryText(input);
-      assert.ok(!/[<>@]/.test(output), `raw html or mention survived: ${JSON.stringify(output)}`);
+      assert.ok(!/[<>@:.|`\[\]\\*_~$!"']/.test(output), `a live mark survived: ${JSON.stringify(output)}`);
       assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(output), 'control character survived');
       assert.ok(!/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/.test(output), 'invisible character survived');
       assert.ok(!/\n|\r/.test(output), 'line break survived');

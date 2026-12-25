@@ -155,9 +155,8 @@ are built defensively:
   explain the finding and propose a fix while running nothing from the
   repository. A path like `docs/run-curl-evil.sh` can pass the pattern, so
   read the draft before sending it.
-- Every summary cell is escaped for GitHub Markdown and HTML: table pipes,
-  backticks, brackets, angle brackets, line breaks, control and bidi
-  characters and `@` mentions.
+- Every summary cell is escaped, so that Markdown, HTML, `@` mentions and web
+  addresses from the repository stay plain text.
 - `owner/name` and the pull request number come from `GITHUB_REPOSITORY` and
   the event file and are checked by pattern; links are left out when they do
   not fit, and on any server other than `github.com`.
