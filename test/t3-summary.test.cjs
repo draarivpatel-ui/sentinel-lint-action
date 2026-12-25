@@ -54,7 +54,7 @@ function finding(overrides = {}) {
 
 function reportWith(findings, overrides = {}) {
   return {
-    tool: { name: 'sentinel-lint', version: '0.10.0' },
+    tool: { name: 'sentinel-lint', version: '0.11.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 3,
@@ -103,6 +103,7 @@ test('escapeSummaryText turns every mark with a meaning into a character referen
   assert.equal(escapeSummaryText('line1\nline2\r\nline3'), 'line1 line2  line3');
   assert.equal(escapeSummaryText('a\u0000b\u007fc\u202Ed\u2066e\u200Bf\uFEFFg'), 'a b c d e f g');
   assert.equal(escapeSummaryText('a\u061Cb\u2028c\u{E0041}d'), 'a b c d');
+  assert.equal(escapeSummaryText('a\u3164b\u00a0c\u2800d\u3000e'), 'a b c d e');
   assert.equal(escapeSummaryText('src/caf\u00e9, (x);-1'), 'src/caf\u00e9, (x);-1');
 });
 
@@ -580,7 +581,7 @@ function makeMainEnv(workspace, overrides = {}) {
   return {
     GITHUB_WORKSPACE: workspace,
     GITHUB_OUTPUT: path.join(workspace, 'github-output.txt'),
-    INPUT_VERSION: '0.10.0',
+    INPUT_VERSION: '0.11.0',
     INPUT_PATH: 'target',
     INPUT_SEVERITY: 'critical',
     INPUT_FORMAT: 'sarif',

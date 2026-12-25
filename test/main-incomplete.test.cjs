@@ -14,7 +14,7 @@ function reason() {
 
 function report({ findings = [], incomplete = [], complete = true } = {}) {
   return {
-    tool: { name: 'sentinel-lint', version: '0.10.0' },
+    tool: { name: 'sentinel-lint', version: '0.11.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 1,
@@ -102,7 +102,7 @@ function makeEnv(workspace, overrides = {}) {
     env: {
       GITHUB_WORKSPACE: workspace,
       GITHUB_OUTPUT: outputFile,
-      INPUT_VERSION: '0.10.0',
+      INPUT_VERSION: '0.11.0',
       INPUT_PATH: 'target',
       INPUT_SEVERITY: 'critical',
       INPUT_FORMAT: 'sarif',

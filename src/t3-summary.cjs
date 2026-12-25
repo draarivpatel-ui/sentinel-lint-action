@@ -84,7 +84,7 @@ function compareFindings(a, b) {
  */
 function escapeSummaryText(value) {
   return String(value)
-    .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/[\p{C}\p{Z}\u2800\u3164\uffa0]/gu, ' ')
     .replace(/[!-~]/g, (ch) => (/[A-Za-z0-9,;/()-]/.test(ch) ? ch : `&#${ch.charCodeAt(0)};`))
     // GitHub looks for mentions after it has decoded the references, so a zero-width space parts them.
     .replace(/&#64;/g, '&#64;&#8203;');
