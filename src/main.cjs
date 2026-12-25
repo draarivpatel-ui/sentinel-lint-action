@@ -188,13 +188,12 @@ async function run(env) {
     }
     if (failed) return 1;
 
-    if (!complete) {
-      notice(
-        `scan finished: ${count} findings, none at or above the "${inputs.severity}" fail threshold; ` +
-          'the step stays green because fail-on-findings is false',
-      );
+    const findings = `${count} ${count === 1 ? 'finding' : 'findings'}`;
+    if (!inputs.failOnFindings) {
+      const status = complete ? 'completed' : 'incomplete';
+      notice(`scan ${status}: ${findings}; the step stays green because fail-on-findings is false`);
     } else {
-      notice(`scan completed: ${count} findings, none at or above the "${inputs.severity}" fail threshold`);
+      notice(`scan completed: ${findings}, none at or above the "${inputs.severity}" fail threshold`);
     }
     return 0;
   } finally {

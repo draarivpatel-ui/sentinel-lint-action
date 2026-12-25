@@ -189,3 +189,16 @@ test('fail-on-findings false keeps an incomplete scan informational but not comp
   assert.match(log, /::notice::sentinel-lint scan incomplete/);
   assert.equal(log.includes('::error::'), false);
 });
+
+for (const complete of [true, false]) {
+  test(`informational scan preserves warning findings in the notice (complete=${complete})`, async (t) => {
+    const scanReport = report({ findings: [warningFinding()], complete, incomplete: complete ? [] : [reason()] });
+    const main = loadMainForScan(t, scanReport, SCAN_EXIT.ok);
+    const { env } = makeEnv(makeWorkspace(t), { INPUT_SEVERITY: 'warning', 'INPUT_FAIL-ON-FINDINGS': 'false' });
+    const { code, log } = await runCaptured(main, env);
+
+    assert.equal(code, 0);
+    assert.doesNotMatch(log, /none at or above/);
+    assert.match(log, /::notice::.*1 finding.*fail-on-findings is false/);
+  });
+}
