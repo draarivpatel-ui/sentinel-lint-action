@@ -286,3 +286,73 @@ test('a path traversal input fails before any install or scan', { skip: SKIP }, 
   assert.equal(code, 1);
   assert.ok(!fs.existsSync(path.join(workspace, 'sentinel-lint.sarif')));
 });
+
+test('t3-code-links true writes a job summary with Open in T3 Code repo links', { skip: SKIP }, async (t) => {
+  const workspace = makeWorkspace();
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const summaryFile = path.join(workspace, 'github-summary.md');
+  const { env, outputFile } = makeEnv(workspace, {
+    INPUT_FORMAT: 'json',
+    'INPUT_T3-CODE-LINKS': 'true',
+    GITHUB_STEP_SUMMARY: summaryFile,
+    GITHUB_REPOSITORY: 'octocat/hello-world',
+    GITHUB_EVENT_NAME: 'push',
+  });
+
+  const code = await run(env);
+  assert.equal(code, 0);
+
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  assert.ok(summary.includes('| Severity | Rule | Location | Message | T3 Code |'));
+  assert.ok(summary.includes('[Open in T3 Code](https://app.t3.codes/new?prompt='));
+  assert.ok(summary.includes('&repo=octocat/hello-world)'));
+
+  // No prompt may carry a finding message or evidence out of the scan.
+  const report = JSON.parse(fs.readFileSync(readOutputs(outputFile).get('report-file'), 'utf8'));
+  const prompts = [...summary.matchAll(/prompt=([^&)]+)/g)].map((match) => decodeURIComponent(match[1]));
+  assert.ok(prompts.length >= 1, 'the vulnerable fixture must produce at least one link');
+  for (const prompt of prompts) {
+    for (const entry of report.findings) {
+      if (typeof entry.message === 'string' && entry.message.length >= 16) {
+        assert.ok(!prompt.includes(entry.message), 'a prompt leaked a finding message');
+      }
+    }
+    assert.ok(prompt.length <= 8000);
+  }
+});
+
+test('t3-code-links on a pull_request event links the pull request from the event file', { skip: SKIP }, async (t) => {
+  const workspace = makeWorkspace();
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const summaryFile = path.join(workspace, 'github-summary.md');
+  const eventFile = path.join(workspace, 'event.json');
+  fs.writeFileSync(eventFile, JSON.stringify({ pull_request: { number: 123 } }), 'utf8');
+  const { env } = makeEnv(workspace, {
+    'INPUT_T3-CODE-LINKS': 'true',
+    GITHUB_STEP_SUMMARY: summaryFile,
+    GITHUB_REPOSITORY: 'octocat/hello-world',
+    GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_EVENT_PATH: eventFile,
+  });
+
+  const code = await run(env);
+  assert.equal(code, 0);
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  assert.ok(summary.includes('https://app.t3.codes/new?pr=octocat/hello-world/123&prompt='));
+});
+
+test('without t3-code-links no job summary is written even when GITHUB_STEP_SUMMARY is set', { skip: SKIP }, async (t) => {
+  const workspace = makeWorkspace();
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const summaryFile = path.join(workspace, 'github-summary.md');
+  const { env, outputFile } = makeEnv(workspace, {
+    GITHUB_STEP_SUMMARY: summaryFile,
+    GITHUB_REPOSITORY: 'octocat/hello-world',
+  });
+
+  const code = await run(env);
+  assert.equal(code, 0);
+  assert.ok(!fs.existsSync(summaryFile), 'no summary file may appear without the input');
+  const outputs = readOutputs(outputFile);
+  assert.ok(Number(outputs.get('findings-count')) >= 1);
+});

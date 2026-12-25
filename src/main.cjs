@@ -27,7 +27,8 @@ const {
 } = require('./scan.cjs');
 const { ReportError, jsonReportToSarif, serializeSarif } = require('./sarif.cjs');
 const { renderTextReport } = require('./report-text.cjs');
-const { info, error, notice, writeOutput } = require('./output.cjs');
+const { writeJobSummary } = require('./t3-summary.cjs');
+const { info, error, notice, warning, writeOutput } = require('./output.cjs');
 
 const REPORT_BASENAMES = Object.freeze({
   text: 'sentinel-lint-report.txt',
@@ -151,6 +152,21 @@ async function run(env) {
         `${typeof summary.filesScanned === 'number' ? summary.filesScanned : 0} files; ` +
         `report written to ${reportBasename}`,
     );
+
+    if (inputs.t3CodeLinks) {
+      try {
+        if (writeJobSummary(env, scan.report)) {
+          info('sentinel-lint-action: job summary written with Open in T3 Code draft links');
+        }
+      } catch (err) {
+        // A summary failure is a warning only; the scan result stands.
+        warning(
+          `sentinel-lint-action: could not write the job summary: ${
+            err && err.message ? err.message : String(err)
+          }`,
+        );
+      }
+    }
 
     let failed = false;
     if (scan.exitCode === SCAN_EXIT.findings) {

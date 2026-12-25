@@ -18,6 +18,7 @@ const {
   validateSeverity,
   validateFormat,
   validateFailOnFindings,
+  validateT3CodeLinks,
   validateScanPath,
   isSameOrDescendantExact,
 } = require('../src/inputs.cjs');
@@ -111,6 +112,24 @@ test('fail-on-findings parses strict boolean strings', () => {
   for (const value of ['yes', '1', 'on', '']) {
     assert.throws(() => validateFailOnFindings(value), InputError, `expected rejection of ${value}`);
   }
+});
+
+test('t3-code-links defaults to false and parses strict boolean strings', () => {
+  assert.equal(readInputs({}).t3CodeLinks, false);
+  assert.equal(validateT3CodeLinks('true'), true);
+  assert.equal(validateT3CodeLinks('false'), false);
+  assert.equal(validateT3CodeLinks('TRUE'), true);
+  for (const value of ['yes', '1', 'on', '']) {
+    assert.throws(() => validateT3CodeLinks(value), InputError, `expected rejection of ${value}`);
+  }
+});
+
+test('t3-code-links is read from the hyphenated runner environment variable', () => {
+  assert.equal(readInputs({ 'INPUT_T3-CODE-LINKS': 'true' }).t3CodeLinks, true);
+  assert.equal(readInputs({ INPUT_T3_CODE_LINKS: 'true' }).t3CodeLinks, true);
+  assert.equal(readInputs({ 'INPUT_T3-CODE-LINKS': 'false' }).t3CodeLinks, false);
+  const exactWins = readInputs({ 'INPUT_T3-CODE-LINKS': 'false', INPUT_T3_CODE_LINKS: 'true' });
+  assert.equal(exactWins.t3CodeLinks, false);
 });
 
 test('scan paths inside the workspace are accepted and resolved', () => {

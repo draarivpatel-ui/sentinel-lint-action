@@ -81,6 +81,7 @@ private repositories and is good practice everywhere.
 | `severity` | `warning` | Minimum severity that fails the step: `info`, `warning`, `error` or `critical`. These are the exact severities of the sentinel-lint CLI. |
 | `format` | `sarif` | Report format written into the workspace: `text`, `json` or `sarif`. |
 | `fail-on-findings` | `true` | When `true` the step fails if any finding reaches the severity threshold or the scan is incomplete. |
+| `t3-code-links` | `false` | When `true` the action appends a GitHub job summary that lists the findings, each with an "Open in T3 Code" link that opens a prefilled draft. When `false` nothing changes: no summary is written. |
 
 ## Outputs
 
@@ -115,6 +116,54 @@ message that names the incomplete scan reasons. A scan can have findings and
 incomplete coverage at the same time, and both are shown in the report and
 the log. With `fail-on-findings: 'false'` the step stays green, while the
 report and the `scan-complete` output still show that the scan was incomplete.
+
+## T3 Code links in the job summary
+
+Set `t3-code-links: 'true'` to append a GitHub job summary
+(`GITHUB_STEP_SUMMARY`) that lists the findings in a table. Each finding
+whose rule id and file path pass strict safety patterns gets an
+"Open in T3 Code" link:
+
+```yaml
+- uses: draarivpatel-ui/sentinel-lint-action@v1
+  with:
+    t3-code-links: 'true'
+```
+
+A rendered row looks like this:
+
+```markdown
+| error | repo/child-process-injection | evil.mjs:3:10 | User input reaches a shell here. | [Open in T3 Code](https://app.t3.codes/new?prompt=Explain%20the%20sentinel-lint...&repo=owner/name) |
+```
+
+On a `pull_request` event the link targets the pull request instead:
+`https://app.t3.codes/new?pr=owner/name/123&prompt=...`.
+
+**Read the draft before you send it.** A link only opens a prefilled draft
+in T3 Code; it never sends itself, and it never changes your permission
+mode, branch or worktree.
+
+The scanned repository can be hostile (a fork's pull request), so the links
+are built defensively:
+
+- The prompt holds only the rule id, the line number and the file path, each
+  checked against a strict pattern. The finding's message, evidence and file
+  content never enter a prompt. A finding whose path does not match the safe
+  pattern (letters, digits and `. _ - /` only, with a length limit) is listed
+  without a link.
+- The prompt phrases the path as quoted scan data and asks the agent to
+  explain the finding and propose a fix while running nothing from the
+  repository. A path like `docs/run-curl-evil.sh` can pass the pattern, so
+  read the draft before sending it.
+- Every summary cell is escaped for GitHub Markdown and HTML: table pipes,
+  backticks, brackets, angle brackets, line breaks, control and bidi
+  characters and `@` mentions.
+- `owner/name` and the pull request number come from `GITHUB_REPOSITORY` and
+  the event file and are checked by pattern; links are left out when they do
+  not fit, and on any server other than `github.com`.
+- At most 50 findings are listed, then one line counts the rest, and the
+  summary stays far under GitHub's 1 MiB limit. A failure to write the
+  summary is a warning and never changes the scan result or exit code.
 
 ## What sentinel-lint scans for
 

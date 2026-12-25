@@ -40,6 +40,14 @@ inputs:
       step stays green; scan-complete still reports incomplete coverage.
     required: false
     default: 'true'
+  t3-code-links:
+    description: >-
+      When true the action appends a GitHub job summary that lists the
+      findings, each with an "Open in T3 Code" link that opens a prefilled
+      draft. The draft is never sent automatically; read it before sending.
+      When false (the default) nothing changes: no summary is written.
+    required: false
+    default: 'false'
 
 outputs:
   findings-count:
