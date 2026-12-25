@@ -31,7 +31,7 @@ const SEVERITIES = Object.freeze(['info', 'warning', 'error', 'critical']);
 const FORMATS = Object.freeze(['text', 'json', 'sarif']);
 
 const DEFAULTS = Object.freeze({
-  version: '0.12.1',
+  version: '0.12.2',
   path: '.',
   severity: 'warning',
   format: 'sarif',
@@ -66,7 +66,7 @@ function validateVersion(version) {
   }
   if (!SEMVER_RE.test(version)) {
     throw new InputError(
-      `version "${version}" is not a strict semver version like 0.12.1; ` +
+      `version "${version}" is not a strict semver version like 0.12.2; ` +
         'ranges, tags, spaces and shell metacharacters are rejected',
     );
   }

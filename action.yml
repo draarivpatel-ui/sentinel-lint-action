@@ -12,7 +12,7 @@ inputs:
       Strict semver is enforced, so ranges, tags and arbitrary strings are
       rejected before anything executes.
     required: false
-    default: '0.12.1'
+    default: '0.12.2'
   path:
     description: >-
       Directory or file to scan, relative to the workspace root. Paths that
