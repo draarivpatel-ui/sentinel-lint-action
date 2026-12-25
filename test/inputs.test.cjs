@@ -25,7 +25,7 @@ const {
 
 test('default inputs match the action manifest', () => {
   const inputs = readInputs({});
-  assert.equal(inputs.version, '0.12.0');
+  assert.equal(inputs.version, '0.12.1');
   assert.equal(inputs.scanPathInput, '.');
   assert.equal(inputs.severity, 'warning');
   assert.equal(inputs.format, 'sarif');
@@ -76,7 +76,7 @@ test('hyphenated input names arrive with hyphens preserved, the exact runner beh
 });
 
 test('valid semver versions are accepted', () => {
-  for (const version of ['0.2.0', '0.12.0', '1.0.0', '2.1.3-alpha.1', '1.0.0+build.5', '10.20.30']) {
+  for (const version of ['0.2.0', '0.12.1', '1.0.0', '2.1.3-alpha.1', '1.0.0+build.5', '10.20.30']) {
     assert.equal(validateVersion(version), version);
   }
 });
