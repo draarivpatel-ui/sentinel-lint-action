@@ -167,7 +167,7 @@ are built defensively:
 ## What sentinel-lint scans for
 
 `sentinel-lint` is a plugin-first, zero-dependency security policy linter.
-Its 73 built-in rules cover GitHub Actions workflow risks such as
+Its 80 built-in rules cover GitHub Actions workflow risks such as
 `pull_request_target` checkouts of untrusted code and script injection
 through untrusted context interpolation, AI-agent instruction risks, MCP
 configuration weaknesses, Dockerfiles and Compose files, Kubernetes manifests

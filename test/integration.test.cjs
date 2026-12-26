@@ -91,7 +91,7 @@ test('full action run with format sarif produces valid SARIF 2.1.0 and correct o
   assert.equal(sarif.$schema, 'https://json.schemastore.org/sarif-2.1.0.json');
   assert.equal(sarif.runs.length, 1);
   assert.equal(sarif.runs[0].tool.driver.name, 'sentinel-lint');
-  assert.equal(sarif.runs[0].tool.driver.rules.length, 73);
+  assert.equal(sarif.runs[0].tool.driver.rules.length, 80);
   assert.equal(sarif.runs[0].invocations[0].executionSuccessful, true);
   assert.equal(sarif.runs[0].results.length, count);
   for (const result of sarif.runs[0].results) {
