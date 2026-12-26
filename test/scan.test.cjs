@@ -17,7 +17,7 @@ const {
 function reportWithIncomplete() {
   const reason = { code: 'file-limit', message: 'stopped after 1 files; 2 files were not read' };
   return {
-    tool: { name: 'sentinel-lint', version: '0.12.2' },
+    tool: { name: 'sentinel-lint', version: '0.13.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 1,

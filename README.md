@@ -7,10 +7,10 @@ GitHub Action that scans your repository with the published
 policy linter and produces SARIF 2.1.0, JSON or plain text reports that plug
 straight into GitHub code scanning.
 
-- **Zero runtime dependencies.** The action is plain Node.js; there is
-  nothing to audit beyond the sources in this repository.
-- **Shell-free execution.** npm and the scanner are executed with
-  `execFileSync` and fixed argument arrays. No input is ever reparsed by a
+- **Zero runtime dependencies.** The action uses only Node.js built-ins. It
+  downloads and runs the pinned scanner separately.
+- **Shell-free execution.** The action runs the scanner with
+  `execFileSync` and a fixed argument array. No input is ever reparsed by a
   shell, a command shim or a glob expansion.
 - **Strictly validated inputs.** The package version must be exact semver,
   severities and formats are allowlisted, and scan paths that escape the
@@ -24,7 +24,7 @@ straight into GitHub code scanning.
 ## Choosing an action
 
 The scanner repository also publishes its own composite action as
-`uses: draarivpatel-ui/sentinel-lint@v0.12.2`, documented in
+`uses: draarivpatel-ui/sentinel-lint@v0.13.0`, documented in
 `docs/GITHUB_ACTION.md` there. Use the scanner's action for its native
 inputs, step summaries and baseline support; use this action when you want
 this repository's independently pinned scanner install, simple
@@ -76,7 +76,7 @@ private repositories and is good practice everywhere.
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `version` | `0.12.2` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
+| `version` | `0.13.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
 | `path` | `.` | Existing directory or file to scan, relative to the workspace root. Paths resolving outside the real workspace, including through symlinks, are rejected. |
 | `severity` | `warning` | Minimum severity that fails the step: `info`, `warning`, `error` or `critical`. These are the exact severities of the sentinel-lint CLI. |
 | `format` | `sarif` | Report format written into the workspace: `text`, `json` or `sarif`. |
@@ -191,11 +191,11 @@ the full rule list.
 ```yaml
 - uses: draarivpatel-ui/sentinel-lint-action@v1
   with:
-    version: 0.12.2
+    version: 0.13.0
 ```
 
-The version must be exact semver. An input such as `latest`, `^0.12.2` or any
-string with shell metacharacters fails validation before npm ever runs. An
+The version must be exact semver. An input such as `latest`, `^0.13.0` or any
+string with shell metacharacters fails validation before the download starts. An
 explicit older version such as `0.2.0` still works when a migration needs it.
 
 ## Security

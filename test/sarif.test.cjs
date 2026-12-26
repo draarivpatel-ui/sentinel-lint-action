@@ -13,11 +13,11 @@ const {
 
 /**
  * A representative scan report in the exact reportVersion 1 shape produced
- * by the published sentinel-lint 0.12.2 scanner.
+ * by the published sentinel-lint 0.13.0 scanner.
  */
 function sampleReport() {
   return {
-    tool: { name: 'sentinel-lint', version: '0.12.2' },
+    tool: { name: 'sentinel-lint', version: '0.13.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 1,
@@ -96,7 +96,7 @@ test('the conversion produces a valid SARIF 2.1.0 envelope', () => {
   assert.equal(sarif.runs.length, 1);
   const run = sarif.runs[0];
   assert.equal(run.tool.driver.name, 'sentinel-lint');
-  assert.equal(run.tool.driver.version, '0.12.2');
+  assert.equal(run.tool.driver.version, '0.13.0');
   assert.equal(run.tool.driver.informationUri, 'https://github.com/draarivpatel-ui/sentinel-lint');
   assert.ok(Array.isArray(run.tool.driver.rules));
   assert.ok(Array.isArray(run.results));
