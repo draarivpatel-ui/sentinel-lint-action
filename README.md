@@ -24,7 +24,7 @@ straight into GitHub code scanning.
 ## Choosing an action
 
 The scanner repository also publishes its own composite action as
-`uses: draarivpatel-ui/sentinel-lint@v0.13.0`, documented in
+`uses: draarivpatel-ui/sentinel-lint@v0.15.0`, documented in
 `docs/GITHUB_ACTION.md` there. Use the scanner's action for its native
 inputs, step summaries and baseline support; use this action when you want
 this repository's independently pinned scanner install, simple
@@ -76,7 +76,7 @@ private repositories and is good practice everywhere.
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `version` | `0.13.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
+| `version` | `0.15.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
 | `path` | `.` | Existing directory or file to scan, relative to the workspace root. Paths resolving outside the real workspace, including through symlinks, are rejected. |
 | `severity` | `warning` | Minimum severity that fails the step: `info`, `warning`, `error` or `critical`. These are the exact severities of the sentinel-lint CLI. |
 | `format` | `sarif` | Report format written into the workspace: `text`, `json` or `sarif`. |
@@ -105,7 +105,62 @@ renders the requested report from it in pure zero-dependency Node.js:
   readable report (reportVersion 1).
 - `text` writes `sentinel-lint-report.txt`, a deterministic plain text report
   for build logs and artifacts, including related evidence, incomplete scan
-  reasons and diagnostics.
+  reasons and diagnostics. A long report ends with an overview of the critical
+  and error places to fix first, counts by rule and actions that are not
+  pinned. When the chosen scanner version has `explain` and the rule is in
+  the installed rule reference, it ends with the matching
+  `npx sentinel-lint@<version> explain <rule>` command.
+
+## Finding notes and the severity change in 0.15.0
+
+A finding can now carry a `note` that explains how the scanner judged its
+context. The note is still data from the scan and can name files of the
+scanned repository, so every rendered form treats it like the message:
+
+- The plain text report prints it as `note: ...` below the finding.
+- The SARIF conversion appends it to the result message, as the scanner's
+  own SARIF does. Control and bidirectional characters become spaces. The
+  visible scanner text otherwise stays as written, apart from the two SARIF
+  guards that keep `[text](target)` and `<https://...>` from becoming links.
+  After `github/codeql-action/upload-sarif`, that is the text code scanning
+  uses in its pull request review annotations.
+- The T3 Code job summary shows it in a `Note` column, escaped like the
+  message so it cannot become Markdown, a link or a mention. T3 draft prompts
+  still contain only the rule id, line number and safe file path, never the
+  message, note, evidence or file content.
+
+sentinel-lint 0.15.0 lowers findings of `actions/script-injection`,
+`actions/env-file-injection` and `actions/expression-dataflow` to `warning`
+when only the project itself can set the input and every expression, variable
+and command output in the whole script of the step is known as well
+([who can write an input](https://github.com/draarivpatel-ui/sentinel-lint/blob/v0.15.0/docs/rules.md#who-can-write-an-input)).
+The scanner's own action calls the error threshold
+`fail-on: high`; this action spells the same gate as `severity: error` with
+`fail-on-findings: 'true'`. Those steps can now pass where they failed
+before. Inputs that can only be true, false or a number are no longer
+reported by `actions/script-injection`, `actions/github-script-injection` and
+`actions/env-file-injection`. A last stage `FROM scratch` image that only takes
+files is now `info` for `container/missing-non-root-user`, unless it adds an
+archive. Either change can turn a step with the default `severity: warning`
+from red to green. To keep the old severity for direct shell interpolation, put this in
+`.sentinelrc.json` at the scan root:
+
+```json
+{
+  "rules": {
+    "actions/script-injection": "critical"
+  }
+}
+```
+
+Add `"actions/env-file-injection": "critical"` or
+`"actions/expression-dataflow": "error"` when those rules need their old
+severity too. Versions 0.14.0 to 0.15.0 also add Terraform and Python rules
+and follow untrusted text further through shell scripts, PowerShell and cmd,
+so updating can make a green check fail with new findings. The complete
+[scanner changelog](https://github.com/draarivpatel-ui/sentinel-lint/blob/main/CHANGELOG.md)
+lists many more data-flow additions and false-alarm fixes that can move a
+step in either direction.
 
 ## Incomplete scans
 
@@ -133,7 +188,7 @@ whose rule id and file path pass strict safety patterns gets an
 A rendered row looks like this:
 
 ```markdown
-| error | repo/child-process-injection | evil.mjs:3:10 | User input reaches a shell here. | [Open in T3 Code](https://app.t3.codes/new?prompt=Explain%20the%20sentinel-lint...&repo=owner/name) |
+| warning | actions/script-injection | .github/workflows/ci.yml:8:15 | Untrusted input reaches a shell here. | Only someone with write access sets this input. | [Open in T3 Code](https://app.t3.codes/new?prompt=Explain%20the%20sentinel-lint...&repo=owner/name) |
 ```
 
 On a `pull_request` event the link targets the pull request instead:
@@ -147,10 +202,10 @@ The scanned repository can be hostile (a fork's pull request), so the links
 are built defensively:
 
 - The prompt holds only the rule id, the line number and the file path, each
-  checked against a strict pattern. The finding's message, evidence and file
-  content never enter a prompt. A finding whose path does not match the safe
-  pattern (letters, digits and `. _ - /` only, with a length limit) is listed
-  without a link.
+  checked against a strict pattern. The finding's message, note, evidence and
+  file content never enter a prompt. A finding whose path does not match the
+  safe pattern (letters, digits and `. _ - /` only, with a length limit) is
+  listed without a link.
 - The prompt phrases the path as quoted scan data and asks the agent to
   explain the finding and propose a fix while running nothing from the
   repository. A path like `docs/run-curl-evil.sh` can pass the pattern, so
@@ -160,14 +215,18 @@ are built defensively:
 - `owner/name` and the pull request number come from `GITHUB_REPOSITORY` and
   the event file and are checked by pattern; links are left out when they do
   not fit, and on any server other than `github.com`.
-- At most 50 findings are listed, then one line counts the rest, and the
-  summary stays far under GitHub's 1 MiB limit. A failure to write the
-  summary is a warning and never changes the scan result or exit code.
+- Findings are ordered by severity, then file and line. At most 50 findings
+  are listed. Whenever the whole list does not fit, one line counts the rest
+  and tables below count findings by rule and the actions that are not
+  pinned. Scan-controlled text in every table is capped and escaped, and the
+  finished summary is measured as UTF-8 bytes so it stays far under GitHub's
+  1 MiB limit. A failure to write the summary is a warning and never changes
+  the scan result or exit code.
 
 ## What sentinel-lint scans for
 
 `sentinel-lint` is a plugin-first, zero-dependency security policy linter.
-Its 80 built-in rules cover GitHub Actions workflow risks such as
+Its 84 built-in rules cover GitHub Actions workflow risks such as
 `pull_request_target` checkouts of untrusted code and script injection
 through untrusted context interpolation, AI-agent instruction risks, MCP
 configuration weaknesses, Dockerfiles and Compose files, Kubernetes manifests
@@ -191,10 +250,10 @@ the full rule list.
 ```yaml
 - uses: draarivpatel-ui/sentinel-lint-action@v1
   with:
-    version: 0.13.0
+    version: 0.15.0
 ```
 
-The version must be exact semver. An input such as `latest`, `^0.13.0` or any
+The version must be exact semver. An input such as `latest`, `^0.15.0` or any
 string with shell metacharacters fails validation before the download starts. An
 explicit older version such as `0.2.0` still works when a migration needs it.
 

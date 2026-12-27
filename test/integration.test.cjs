@@ -15,12 +15,14 @@ const { execFileSync } = require('node:child_process');
 
 const { run } = require('../src/main.cjs');
 const { installSentinelLint } = require('../src/install.cjs');
-const { jsonReportToSarif } = require('../src/sarif.cjs');
+const { jsonReportToSarif, messageText } = require('../src/sarif.cjs');
+const { SUMMARY_SOFT_CAP } = require('../src/t3-summary.cjs');
 
 const SKIP = process.env.SENTINEL_ACTION_SKIP_NETWORK === '1';
 const VULNERABLE_FIXTURE = path.join(__dirname, 'fixtures', 'vulnerable');
 const INCOMPLETE_FIXTURE = path.join(__dirname, 'fixtures', 'incomplete');
 const RELATED_FIXTURE = path.join(__dirname, 'fixtures', 'related');
+const PROJECT_INPUT_FIXTURE = path.join(__dirname, 'fixtures', 'project-input');
 
 function makeWorkspace(fixture = VULNERABLE_FIXTURE) {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-workspace-'));
@@ -58,10 +60,10 @@ function readOutputs(outputFile) {
 test('the exact published package installs into an isolated prefix', { skip: SKIP }, async () => {
   const installDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-install-'));
   try {
-    const root = await installSentinelLint({ version: '0.13.0', installDir });
+    const root = await installSentinelLint({ version: '0.15.0', installDir });
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     assert.equal(manifest.name, 'sentinel-lint');
-    assert.equal(manifest.version, '0.13.0');
+    assert.equal(manifest.version, '0.15.0');
     assert.ok(fs.existsSync(path.join(root, 'bin', 'sentinel-lint.mjs')));
   } finally {
     fs.rmSync(installDir, { recursive: true, force: true });
@@ -91,7 +93,7 @@ test('full action run with format sarif produces valid SARIF 2.1.0 and correct o
   assert.equal(sarif.$schema, 'https://json.schemastore.org/sarif-2.1.0.json');
   assert.equal(sarif.runs.length, 1);
   assert.equal(sarif.runs[0].tool.driver.name, 'sentinel-lint');
-  assert.equal(sarif.runs[0].tool.driver.rules.length, 80);
+  assert.equal(sarif.runs[0].tool.driver.rules.length, 84);
   assert.equal(sarif.runs[0].invocations[0].executionSuccessful, true);
   assert.equal(sarif.runs[0].results.length, count);
   for (const result of sarif.runs[0].results) {
@@ -130,6 +132,168 @@ test('full action run with format text writes a readable report', { skip: SKIP }
   const text = fs.readFileSync(outputs.get('report-file'), 'utf8');
   assert.ok(text.includes('scan report'));
   assert.ok(/finding|findings/.test(text));
+});
+
+test('project-only inputs are warnings with notes and severity error stays green', { skip: SKIP }, async (t) => {
+  const workspace = makeWorkspace(PROJECT_INPUT_FIXTURE);
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const summaryFile = path.join(workspace, 'github-summary.md');
+  const { env, outputFile } = makeEnv(workspace, {
+    INPUT_FORMAT: 'sarif',
+    INPUT_SEVERITY: 'error',
+    'INPUT_FAIL-ON-FINDINGS': 'true',
+    'INPUT_T3-CODE-LINKS': 'true',
+    GITHUB_STEP_SUMMARY: summaryFile,
+    GITHUB_REPOSITORY: 'octocat/hello-world',
+    GITHUB_EVENT_NAME: 'push',
+  });
+
+  const code = await run(env);
+  assert.equal(code, 0, 'the warning of sentinel-lint 0.15.0 is below the error threshold');
+
+  const outputs = readOutputs(outputFile);
+  const sarif = JSON.parse(fs.readFileSync(outputs.get('sarif-file'), 'utf8'));
+  const direct = sarif.runs[0].results.find((entry) => entry.ruleId === 'actions/script-injection');
+  assert.ok(direct, 'the fixture must produce actions/script-injection');
+  assert.equal(direct.level, 'warning');
+  assert.equal(direct.properties.severity, 'warning');
+  assert.match(direct.message.text, /write access/);
+
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  assert.ok(summary.includes('| Severity | Rule | Location | Message | Note | T3 Code |'));
+  assert.ok(summary.includes('write access'), 'the T3 job summary must show the note');
+  const prompts = [...summary.matchAll(/prompt=([^&)]+)/g)].map((match) => decodeURIComponent(match[1]));
+  assert.ok(prompts.length >= 1);
+  for (const prompt of prompts) {
+    assert.ok(!prompt.includes('write access'), 'a note must not enter a T3 draft prompt');
+    assert.ok(prompt.includes('in the file ".github/workflows/dispatch.yml"'), 'the safe repository path must stay in a T3 draft prompt');
+  }
+});
+
+test('hostile action text stays copyable in a real text overview and SARIF report', { skip: SKIP }, async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-hostile-actions-'));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const workflows = path.join(workspace, 'target', '.github', 'workflows');
+  fs.mkdirSync(workflows, { recursive: true });
+  const hostileA = 'octocat/::add-mask:: ::set-output <img src=x> @everyone https://evil.example [ref][id]\u202e';
+  const hostileB = 'octocat/second::add-mask:: <b>@everyone www.evil.example [x][y]';
+  const steps = [];
+  for (let index = 0; index < 18; index += 1) {
+    steps.push(`      - uses: "${index % 2 === 0 ? hostileA : hostileB}"`);
+  }
+  fs.writeFileSync(
+    path.join(workflows, 'hostile.yml'),
+    ['name: hostile-actions', 'on: push', 'jobs:', '  scan:', '    runs-on: ubuntu-latest', '    steps:', ...steps, ''].join('\n'),
+    'utf8',
+  );
+
+  const textRun = makeEnv(workspace, { INPUT_FORMAT: 'text', 'INPUT_FAIL-ON-FINDINGS': 'false' });
+  assert.equal(await run(textRun.env), 0);
+  const text = fs.readFileSync(readOutputs(textRun.outputFile).get('report-file'), 'utf8');
+  assert.ok(text.includes('Findings by rule:'), 'the invented workflow must produce a long report overview');
+  assert.match(text, /npx sentinel-lint@0\.15\.0 explain [a-z0-9/-]+/, 'the installed rule reference must select a real explain command');
+  assert.ok(text.includes('::add-mask::'));
+  assert.ok(text.includes('::set-output'));
+  assert.ok(text.includes('<img src=x>'));
+  assert.ok(text.includes('<b>@everyone'));
+  assert.ok(text.includes('@everyone'));
+  assert.ok(text.includes('//evil.example'));
+  assert.ok(text.includes('www.evil.example'));
+  assert.ok(text.includes('[ref][id]'));
+  assert.ok(text.includes('[x][y]'));
+  assert.ok(!text.includes('\u202e'));
+  assert.ok(!text.includes(': :add-mask: :'));
+
+  const sarifRun = makeEnv(workspace, { INPUT_FORMAT: 'sarif', 'INPUT_FAIL-ON-FINDINGS': 'false' });
+  assert.equal(await run(sarifRun.env), 0);
+  const sarif = JSON.parse(fs.readFileSync(readOutputs(sarifRun.outputFile).get('sarif-file'), 'utf8'));
+  const messages = sarif.runs[0].results.map((entry) => entry.message.text).join('\n');
+  assert.ok(messages.includes('::add-mask::'), 'the hostile action must reach this test as scan data');
+  assert.ok(messages.includes('::set-output'));
+  assert.ok(messages.includes('<img src=x>'));
+  assert.ok(messages.includes('<b>@everyone'));
+  assert.ok(messages.includes('@everyone'));
+  assert.ok(messages.includes('//evil.example'));
+  assert.ok(messages.includes('www.evil.example'));
+  assert.ok(messages.includes('[ref][id]'));
+  assert.ok(messages.includes('[x][y]'));
+  assert.ok(!messages.includes('\u202e'));
+  assert.ok(!messages.includes(': :add-mask: :'));
+});
+
+test('a hostile repository with huge action names cannot overflow the job summary', { skip: SKIP }, async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-hostile-summary-'));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const workflows = path.join(workspace, 'target', '.github', 'workflows');
+  fs.mkdirSync(workflows, { recursive: true });
+
+  const hugeNames = [];
+  for (let fileIndex = 0; fileIndex < 5; fileIndex += 1) {
+    const hugeName = `octocat/${'a'.repeat(229990)}${fileIndex}@main`;
+    hugeNames.push(hugeName);
+    const steps = [`      - uses: ${hugeName}`];
+    for (let index = 0; index < 10; index += 1) {
+      steps.push(`      - uses: octocat/tool-${fileIndex}-${index}@main`);
+    }
+    const workflow = [
+      'name: hostile-summary',
+      'on: push',
+      'jobs:',
+      '  scan:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      ...steps,
+      '',
+    ].join('\n');
+    assert.ok(Buffer.byteLength(workflow, 'utf8') < 1024 * 1024, 'each invented workflow must stay scannable');
+    fs.writeFileSync(path.join(workflows, `hostile-${fileIndex}.yml`), workflow, 'utf8');
+  }
+
+  const summaryFile = path.join(workspace, 'github-summary.md');
+  const { env } = makeEnv(workspace, {
+    INPUT_FORMAT: 'json',
+    'INPUT_FAIL-ON-FINDINGS': 'false',
+    'INPUT_T3-CODE-LINKS': 'true',
+    GITHUB_STEP_SUMMARY: summaryFile,
+    GITHUB_REPOSITORY: 'octocat/hello-world',
+    GITHUB_EVENT_NAME: 'push',
+  });
+
+  const code = await run(env);
+  assert.equal(code, 0);
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  const bytes = Buffer.byteLength(summary, 'utf8');
+  assert.ok(bytes <= SUMMARY_SOFT_CAP, `summary is ${bytes} bytes`);
+  assert.ok(bytes < 1024 * 1024, 'GitHub rejects job summaries of 1 MiB or more');
+  assert.ok(summary.includes('| Action that is not pinned | Places |'), 'the test must exercise the action count table');
+  for (const hugeName of hugeNames) {
+    assert.ok(!summary.includes(hugeName), 'a complete huge action name reached the summary');
+  }
+  assert.ok(!summary.includes('a'.repeat(201)), 'action names must be cut at 200 characters before escaping');
+});
+
+test('a configured rule severity keeps project-only inputs at the old threshold', { skip: SKIP }, async (t) => {
+  const workspace = makeWorkspace(PROJECT_INPUT_FIXTURE);
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  fs.writeFileSync(
+    path.join(workspace, 'target', '.sentinelrc.json'),
+    `${JSON.stringify({ rules: { 'actions/script-injection': 'critical' } }, null, 2)}\n`,
+    'utf8',
+  );
+  const { env, outputFile } = makeEnv(workspace, {
+    INPUT_FORMAT: 'json',
+    INPUT_SEVERITY: 'error',
+    'INPUT_FAIL-ON-FINDINGS': 'true',
+  });
+
+  const code = await run(env);
+  assert.equal(code, 1, 'the configured critical severity must reach the error threshold');
+
+  const report = JSON.parse(fs.readFileSync(readOutputs(outputFile).get('report-file'), 'utf8'));
+  const direct = report.findings.find((entry) => entry.ruleId === 'actions/script-injection');
+  assert.ok(direct);
+  assert.equal(direct.severity, 'critical');
+  assert.match(direct.note, /write access/);
 });
 
 test('an incomplete scan writes SARIF, outputs scan-complete false and fails with findings visible', { skip: SKIP }, async (t) => {
@@ -236,7 +400,7 @@ test('converted SARIF matches the native scanner SARIF in result count and rule 
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
 
   const installDir = path.join(workspace, 'install');
-  const root = await installSentinelLint({ version: '0.13.0', installDir });
+  const root = await installSentinelLint({ version: '0.15.0', installDir });
   const bin = path.join(root, 'bin', 'sentinel-lint.mjs');
   const target = path.join(workspace, 'target');
 
@@ -260,6 +424,13 @@ test('converted SARIF matches the native scanner SARIF in result count and rule 
   const nativeLevels = native.runs[0].results.map((r) => r.level).sort();
   const convertedLevels = converted.runs[0].results.map((r) => r.level).sort();
   assert.deepEqual(convertedLevels, nativeLevels);
+  const nativeMessages = native.runs[0].results.map((r) => r.message.text).sort();
+  const convertedMessages = converted.runs[0].results.map((r) => r.message.text).sort();
+  assert.deepEqual(
+    convertedMessages,
+    nativeMessages.map(messageText).sort(),
+    'converted SARIF must carry the native notes and then apply the action display hygiene',
+  );
   assert.equal(
     converted.runs[0].invocations[0].executionSuccessful,
     native.runs[0].invocations[0].executionSuccessful,
@@ -303,7 +474,7 @@ test('t3-code-links true writes a job summary with Open in T3 Code repo links', 
   assert.equal(code, 0);
 
   const summary = fs.readFileSync(summaryFile, 'utf8');
-  assert.ok(summary.includes('| Severity | Rule | Location | Message | T3 Code |'));
+  assert.ok(summary.includes('| Severity | Rule | Location | Message | Note | T3 Code |'));
   assert.ok(summary.includes('[Open in T3 Code](https://app.t3.codes/new?prompt='));
   assert.ok(summary.includes('&repo=octocat/hello-world)'));
 

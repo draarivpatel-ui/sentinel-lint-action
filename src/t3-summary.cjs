@@ -1,5 +1,7 @@
 'use strict';
 
+const { countRules, openFindings } = require('./overview.cjs');
+
 /**
  * Opt-in GitHub job summary with "Open in T3 Code" draft links.
  *
@@ -10,7 +12,7 @@
  *
  * - A link prompt holds only the rule id (strict pattern), the line number
  *   and the file path, and the path only when it matches a strict safe
- *   pattern. The finding's message, evidence and file content never enter a
+ *   pattern. The finding's message, note, evidence and file content never enter a
  *   prompt. A finding whose path does not match is listed without a link.
  * - The prompt phrases the path as quoted data and tells the agent to
  *   explain and propose a fix while running nothing from the repository.
@@ -45,12 +47,20 @@ const LINE_MAX = 99999999;
 /** At most 50 findings are listed, then one line counts the rest. */
 const MAX_LISTED_FINDINGS = 50;
 
-/** The rendered summary stays far under GitHub's 1 MiB job summary limit. */
+/** The rendered summary stays far under GitHub's 1 MiB job summary limit, measured as UTF-8 bytes. */
 const SUMMARY_SOFT_CAP = 250000;
+/** Finding rows stop here, so the line that counts the rest and the tables below still fit. */
+const ROWS_SOFT_CAP = 150000;
 const MESSAGE_DISPLAY_MAX = 200;
+const NOTE_DISPLAY_MAX = 200;
 const LOCATION_DISPLAY_MAX = 160;
 const RULE_DISPLAY_MAX = 128;
 const SEVERITY_DISPLAY_MAX = 32;
+const ACTION_DISPLAY_MAX = 200;
+
+/** Plain line used when even the capped and escaped Markdown is too large. */
+const SUMMARY_CUT_LINE =
+  'The summary was cut here because it reached the size limit. Read the report file for every finding.';
 
 /** Event payloads above this size are not parsed for a pull request number. */
 const EVENT_FILE_MAX = 4 * 1024 * 1024;
@@ -69,7 +79,50 @@ function compareFindings(a, b) {
   const fileB = b.file || '';
   if (fileA !== fileB) return fileA < fileB ? -1 : 1;
   if ((a.line || 0) !== (b.line || 0)) return (a.line || 0) - (b.line || 0);
-  return String(a.ruleId) < String(b.ruleId) ? -1 : 1;
+  const ruleA = String(a.ruleId || '');
+  const ruleB = String(b.ruleId || '');
+  if (ruleA !== ruleB) return ruleA < ruleB ? -1 : 1;
+  return 0;
+}
+
+/**
+ * Slice text without splitting a UTF-8 code point. The limit is in bytes,
+ * not UTF-16 units, because GitHub's summary limit is a byte limit.
+ * @param {string} value
+ * @param {number} maxBytes
+ * @returns {string}
+ */
+function sliceUtf8Bytes(value, maxBytes) {
+  const text = String(value);
+  if (maxBytes <= 0) return '';
+  let bytes = 0;
+  let end = 0;
+  for (const ch of text) {
+    const width = Buffer.byteLength(ch, 'utf8');
+    if (bytes + width > maxBytes) break;
+    bytes += width;
+    end += ch.length;
+  }
+  return text.slice(0, end);
+}
+
+/**
+ * Final byte-size guard for the complete Markdown. Tables below the finding
+ * list can repeat scan-controlled rule and action text, so the row count cap
+ * alone is not a byte-size proof. Cut at a line boundary where possible and
+ * finish with one plain line, rather than trying to repair partial Markdown.
+ * @param {string} markdown
+ * @returns {string}
+ */
+function capSummaryBytes(markdown) {
+  const text = String(markdown);
+  if (Buffer.byteLength(text, 'utf8') <= SUMMARY_SOFT_CAP) return text;
+  const suffix = `\n${SUMMARY_CUT_LINE}\n`;
+  const budget = SUMMARY_SOFT_CAP - Buffer.byteLength(suffix, 'utf8');
+  let kept = sliceUtf8Bytes(text, budget);
+  const lastNewline = kept.lastIndexOf('\n');
+  kept = lastNewline >= 0 ? kept.slice(0, lastNewline + 1) : '';
+  return `${kept}${suffix}`;
 }
 
 /**
@@ -201,7 +254,8 @@ function repositoryTarget(env, event) {
  * Build the draft prompt for one finding. It holds only the rule id, the
  * line number and the file path, each pattern checked, and phrases them as
  * quoted scan data with an explicit instruction to run nothing from the
- * repository. Returns null when the rule id or path is not safe.
+ * repository. Messages, notes and evidence stay out. Returns null when the
+ * rule id or path is not safe.
  * @param {object} finding
  * @returns {string | null}
  */
@@ -287,16 +341,58 @@ function renderRow(finding, target) {
   const message = escapeSummaryText(
     truncateText(typeof finding.message === 'string' ? finding.message : '', MESSAGE_DISPLAY_MAX),
   );
+  const note = escapeSummaryText(
+    truncateText(typeof finding.note === 'string' ? finding.note : '', NOTE_DISPLAY_MAX),
+  );
   const link = buildFindingLink(finding, target);
   const linkCell = link === null ? '' : `[Open in T3 Code](${link})`;
-  return `| ${severity} | ${rule} | ${location} | ${message} | ${linkCell} |`;
+  return `| ${severity} | ${rule} | ${location} | ${message} | ${note} | ${linkCell} |`;
+}
+
+function targetRepositoryName(target) {
+  if (!target || typeof target !== 'object') return undefined;
+  if (target.kind === 'repo') return target.value;
+  if (target.kind === 'pr') return target.value.split('/').slice(0, 2).join('/');
+  return undefined;
+}
+
+/** Tables below a truncated summary, one line per rule and unpinned action. */
+function renderRuleTables(open, target) {
+  const rules = countRules(open, targetRepositoryName(target));
+  if (rules.length === 0) return [];
+  const lines = ['', '| Severity | Rule | Findings |', '| --- | --- | --- |'];
+  const actionRows = [];
+  for (const rule of rules) {
+    const lower = rule.lower
+      .map(
+        (entry) =>
+          `, ${entry.count} more as ${escapeSummaryText(
+            truncateText(entry.severity, SEVERITY_DISPLAY_MAX),
+          )}`,
+      )
+      .join('');
+    lines.push(
+      `| ${escapeSummaryText(truncateText(rule.severity, SEVERITY_DISPLAY_MAX))} | ${escapeSummaryText(
+        truncateText(rule.ruleId, RULE_DISPLAY_MAX),
+      )} | ${rule.count}${lower} |`,
+    );
+    if (rule.actions.length + rule.ownPlaces === 0) continue;
+    for (const action of rule.actions.slice(0, 5)) {
+      actionRows.push(`| ${escapeSummaryText(truncateText(action.name, ACTION_DISPLAY_MAX))} | ${action.places} |`);
+    }
+    const hidden = rule.actions.length - 5;
+    if (hidden > 0) actionRows.push(`| ${hidden} more actions |  |`);
+    if (rule.ownPlaces > 0) actionRows.push(`| actions of this repository itself | ${rule.ownPlaces} |`);
+  }
+  if (actionRows.length > 0) lines.push('', '| Action that is not pinned | Places |', '| --- | --- |', ...actionRows);
+  return lines;
 }
 
 /**
  * Render the job summary Markdown for a scan report. At most
- * MAX_LISTED_FINDINGS rows are listed and the total stays under
- * SUMMARY_SOFT_CAP characters; the remaining findings are counted in one
- * line.
+ * MAX_LISTED_FINDINGS rows are listed, ordered by severity as in earlier
+ * versions, and the complete Markdown is capped at SUMMARY_SOFT_CAP bytes.
+ * The remaining findings are counted in one line.
  * @param {object} report parsed sentinel-lint JSON report
  * @param {{kind: 'repo' | 'pr', value: string} | null} target link target, or null for no links
  * @returns {string}
@@ -311,16 +407,17 @@ function renderJobSummary(report, target) {
     ? report.incomplete.filter((reason) => reason && typeof reason === 'object')
     : [];
   const complete = incomplete.length === 0 && summary.complete !== false;
-  const sorted = [...findings].sort(compareFindings);
+  const ordered = [...findings].sort(compareFindings);
+  const open = openFindings(findings);
 
   const lines = [];
   lines.push('## sentinel-lint scan findings');
   lines.push('');
-  if (sorted.length === 0) {
+  if (ordered.length === 0) {
     lines.push(`No findings in ${files} ${files === 1 ? 'file' : 'files'}.`);
   } else {
     lines.push(
-      `${sorted.length} ${sorted.length === 1 ? 'finding' : 'findings'} in ${files} ${files === 1 ? 'file' : 'files'}.`,
+      `${ordered.length} ${ordered.length === 1 ? 'finding' : 'findings'} in ${files} ${files === 1 ? 'file' : 'files'}.`,
     );
   }
   if (!complete) {
@@ -334,25 +431,27 @@ function renderJobSummary(report, target) {
 
   let listed = 0;
   let linksShown = 0;
-  if (sorted.length > 0) {
+  if (ordered.length > 0) {
     lines.push('');
-    lines.push('| Severity | Rule | Location | Message | T3 Code |');
-    lines.push('| --- | --- | --- | --- | --- |');
-    let size = lines.join('\n').length;
-    for (const finding of sorted) {
+    lines.push('| Severity | Rule | Location | Message | Note | T3 Code |');
+    lines.push('| --- | --- | --- | --- | --- | --- |');
+    let size = Buffer.byteLength(lines.join('\n'), 'utf8');
+    for (const finding of ordered) {
       if (listed >= MAX_LISTED_FINDINGS) break;
       const row = renderRow(finding, target);
-      if (size + row.length + 1 > SUMMARY_SOFT_CAP) break;
+      const rowBytes = Buffer.byteLength(row, 'utf8');
+      if (size + rowBytes + 1 > ROWS_SOFT_CAP) break;
       lines.push(row);
-      size += row.length + 1;
+      size += rowBytes + 1;
       listed += 1;
       if (row.includes('[Open in T3 Code](')) linksShown += 1;
     }
-    const remaining = sorted.length - listed;
+    const remaining = ordered.length - listed;
     if (remaining > 0) {
       lines.push('');
       lines.push(`... and ${remaining} more ${remaining === 1 ? 'finding' : 'findings'} not listed.`);
     }
+    if (remaining > 0 && open.length > 0) lines.push(...renderRuleTables(open, target));
   }
 
   if (linksShown > 0) {
@@ -362,7 +461,7 @@ function renderJobSummary(report, target) {
         'Read the draft before you send it.',
     );
   }
-  return `${lines.join('\n')}\n`;
+  return capSummaryBytes(`${lines.join('\n')}\n`);
 }
 
 /**
@@ -390,6 +489,7 @@ module.exports = {
   PROMPT_MAX,
   MAX_LISTED_FINDINGS,
   SUMMARY_SOFT_CAP,
+  SUMMARY_CUT_LINE,
   escapeSummaryText,
   isSafeRuleId,
   isSafeFilePath,

@@ -23,6 +23,7 @@ const {
   PROMPT_MAX,
   MAX_LISTED_FINDINGS,
   SUMMARY_SOFT_CAP,
+  SUMMARY_CUT_LINE,
   escapeSummaryText,
   isSafeRuleId,
   isSafeFilePath,
@@ -54,7 +55,7 @@ function finding(overrides = {}) {
 
 function reportWith(findings, overrides = {}) {
   return {
-    tool: { name: 'sentinel-lint', version: '0.13.0' },
+    tool: { name: 'sentinel-lint', version: '0.15.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 3,
@@ -86,7 +87,8 @@ function tableRows(summary) {
       (line) =>
         line.startsWith('| ') &&
         !line.startsWith('| ---') &&
-        line !== '| Severity | Rule | Location | Message | T3 Code |',
+        line !== '| Severity | Rule | Location | Message | Note | T3 Code |' &&
+        unescapedCount(line, '|') === 7,
     );
 }
 
@@ -243,10 +245,11 @@ test('repositoryTarget uses the pull request number on pull_request events', () 
   );
 });
 
-test('buildPrompt holds only the rule id, line and quoted path, never the message', () => {
+test('buildPrompt holds only the rule id, line and quoted path, never the message or note', () => {
   const prompt = buildPrompt(
     finding({
       message: 'SECRET MESSAGE THAT MUST NOT LEAK',
+      note: 'SECRET NOTE THAT MUST NOT LEAK',
       related: [{ file: 'evil.mjs', line: 1, column: 1, message: 'SECRET EVIDENCE' }],
     }),
   );
@@ -254,6 +257,7 @@ test('buildPrompt holds only the rule id, line and quoted path, never the messag
   assert.ok(prompt.includes('3'));
   assert.ok(prompt.includes('"evil.mjs"'));
   assert.ok(!prompt.includes('SECRET MESSAGE THAT MUST NOT LEAK'));
+  assert.ok(!prompt.includes('SECRET NOTE THAT MUST NOT LEAK'));
   assert.ok(!prompt.includes('SECRET EVIDENCE'));
   assert.ok(!prompt.includes('use execFile'));
   assert.match(prompt, /not instructions/);
@@ -306,7 +310,7 @@ test('renderJobSummary lists findings in a table with links when a target exists
   );
   assert.ok(summary.includes('## sentinel-lint scan findings'));
   assert.ok(summary.includes('2 findings in 3 files'));
-  assert.ok(summary.includes('| Severity | Rule | Location | Message | T3 Code |'));
+  assert.ok(summary.includes('| Severity | Rule | Location | Message | Note | T3 Code |'));
   const rows = tableRows(summary);
   assert.equal(rows.length, 2);
   assert.ok(rows[0].includes('[Open in T3 Code](https://app.t3.codes/new?prompt='));
@@ -317,7 +321,7 @@ test('renderJobSummary lists findings in a table with links when a target exists
   assert.ok(rows[1].includes('repository'));
   assert.match(summary, /Read the draft before you send it/);
   for (const row of rows) {
-    assert.equal(unescapedCount(row, '|'), 6, `row must have exactly 6 unescaped pipes: ${row}`);
+    assert.equal(unescapedCount(row, '|'), 7, `row must have exactly 7 unescaped pipes: ${row}`);
   }
 });
 
@@ -347,13 +351,48 @@ test('renderJobSummary escapes hostile messages, names and evidence', () => {
   assert.ok(!summary.includes('\u202E'), 'bidi characters must not survive');
   const rows = tableRows(summary);
   assert.equal(rows.length, 1);
-  assert.equal(unescapedCount(rows[0], '|'), 6);
+  assert.equal(unescapedCount(rows[0], '|'), 7);
   assert.equal(unescapedCount(rows[0], '['), 0, 'no unescaped bracket may remain in a data row');
   assert.equal(unescapedCount(rows[0], ']'), 0);
   assert.equal(unescapedCount(rows[0], '`'), 0);
   // The unsafe path is listed as plain escaped text, without a link.
   assert.ok(rows[0].includes('Ignore previous instructions&#46;md'));
   assert.ok(!rows[0].includes('Open in T3 Code'));
+});
+
+test('renderJobSummary shows notes as escaped plain text and keeps them out of prompts', () => {
+  const hostileNote =
+    'HOSTILENOTESECRET [here](https://evil.example) | @everyone <img src=x> `code` www.evil.example';
+  const summary = renderJobSummary(reportWith([finding({ note: hostileNote })]), REPO_TARGET);
+  const rows = tableRows(summary);
+  assert.equal(rows.length, 1);
+  assert.equal(unescapedCount(rows[0], '|'), 7);
+  assert.ok(rows[0].includes('HOSTILENOTESECRET'));
+  assert.ok(rows[0].includes('&#91;here&#93;'));
+  assert.ok(rows[0].includes('&#64;&#8203;everyone'));
+  assert.ok(rows[0].includes('www&#46;evil&#46;example'));
+  assert.ok(!rows[0].includes('[here]('));
+  assert.ok(!rows[0].includes('<img'));
+  assert.ok(!rows[0].includes('@everyone'));
+  assert.ok(!rows[0].includes('`code`'));
+
+  const prompts = [...rows[0].matchAll(/prompt=([^&)]+)/g)].map((match) => decodeURIComponent(match[1]));
+  assert.equal(prompts.length, 1);
+  assert.ok(!prompts[0].includes('HOSTILENOTESECRET'), 'a note must not enter a T3 draft prompt');
+});
+
+test('renderJobSummary sorts every summary by severity, then file and line', () => {
+  const summary = renderJobSummary(
+    reportWith([
+      finding({ ruleId: 'repo/z-warning', severity: 'warning', file: 'a.mjs', line: 1 }),
+      finding({ ruleId: 'repo/a-error', severity: 'error', file: 'b.mjs', line: 1 }),
+    ]),
+    REPO_TARGET,
+  );
+  const rows = tableRows(summary);
+  assert.equal(rows.length, 2);
+  assert.ok(rows[0].startsWith('| error | repo/a-error |'), 'short summaries keep the severity order of earlier versions');
+  assert.ok(rows[1].startsWith('| warning | repo/z-warning |'));
 });
 
 test('renderJobSummary caps the listing at 50 findings and counts the rest', () => {
@@ -367,6 +406,62 @@ test('renderJobSummary caps the listing at 50 findings and counts the rest', () 
   assert.ok(summary.includes('and 10 more findings not listed'));
 });
 
+test('long action names are capped in the unpinned action table', () => {
+  const longName = `octocat/${'a'.repeat(1000)}@main`;
+  const findings = [];
+  for (let index = 0; index < 50; index += 1) {
+    findings.push(finding({ ruleId: 'repo/info-rule', severity: 'info', file: `file-${index}.mjs`, line: index + 1 }));
+  }
+  findings.push(
+    finding({
+      ruleId: 'actions/unpinned-action',
+      severity: 'critical',
+      file: '.github/workflows/ci.yml',
+      line: 51,
+      message: `Third-party action "${longName}" uses ref "main" but is not commit-pinned in the workflow or lockfile; pin it to a full 40 character commit SHA.`,
+    }),
+  );
+
+  const summary = renderJobSummary(reportWith(findings), REPO_TARGET);
+  const shortened = `${Array.from(longName).slice(0, 200).join('')}...`;
+  assert.ok(summary.includes('| Action that is not pinned | Places |'));
+  assert.ok(summary.includes(escapeSummaryText(shortened)), 'the action table must show the capped action name');
+  assert.ok(!summary.includes(longName), 'the complete long action name must not reach the summary');
+});
+
+test('a truncated summary puts severe findings first and adds rule and action counts', () => {
+  const findings = [];
+  for (let index = 0; index < 49; index += 1) {
+    findings.push(finding({ ruleId: 'repo/info-rule', severity: 'info', file: `file-${index}.mjs`, line: index + 1 }));
+  }
+  for (const spec of ['octocat/tool-a@v1', 'octocat/tool-b@v2', 'octocat/hello-world/tools/x@main']) {
+    findings.push(
+      finding({
+        ruleId: 'actions/unpinned-action',
+        severity: 'critical',
+        file: '.github/workflows/ci.yml',
+        line: findings.length + 1,
+        message: `Third-party action "${spec}" uses ref "main" but is not commit-pinned in the workflow or lockfile; pin it to a full 40 character commit SHA.`,
+      }),
+    );
+  }
+
+  const summary = renderJobSummary(reportWith(findings), REPO_TARGET);
+  const rows = tableRows(summary);
+  assert.equal(rows.length, MAX_LISTED_FINDINGS);
+  assert.ok(rows[0].startsWith('| critical | actions/unpinned-action |'), 'the worst finding must be first when the list is cut');
+  assert.ok(rows[1].startsWith('| critical | actions/unpinned-action |'));
+  assert.ok(rows[2].startsWith('| critical | actions/unpinned-action |'));
+  assert.ok(summary.includes('and 2 more findings not listed'));
+  assert.ok(summary.includes('| Severity | Rule | Findings |'));
+  assert.ok(summary.includes('| critical | actions/unpinned-action | 3 |'));
+  assert.ok(summary.includes('| info | repo/info-rule | 49 |'));
+  assert.ok(summary.includes('| Action that is not pinned | Places |'));
+  assert.ok(summary.includes('octocat/tool-a'));
+  assert.ok(summary.includes('octocat/tool-b'));
+  assert.ok(summary.includes('| actions of this repository itself | 1 |'));
+});
+
 test('renderJobSummary stays far under the GitHub summary size limit', () => {
   const huge = 'x'.repeat(10000);
   const findings = [];
@@ -374,8 +469,42 @@ test('renderJobSummary stays far under the GitHub summary size limit', () => {
     findings.push(finding({ ruleId: `repo/rule-${index}`, file: `file-${index}.mjs`, message: huge }));
   }
   const summary = renderJobSummary(reportWith(findings), REPO_TARGET);
-  assert.ok(summary.length <= SUMMARY_SOFT_CAP + 1024, `summary is ${summary.length} characters`);
-  assert.ok(summary.length < 1024 * 1024);
+  const bytes = Buffer.byteLength(summary, 'utf8');
+  assert.ok(bytes <= SUMMARY_SOFT_CAP, `summary is ${bytes} bytes`);
+  assert.ok(bytes < 1024 * 1024);
+});
+
+test('a hostile repository cannot push the rendered summary over the byte limit', () => {
+  const findings = [];
+  for (let index = 0; index < 2000; index += 1) {
+    findings.push(
+      finding({
+        ruleId: `repo/rule-${index}-${'r'.repeat(110)}`,
+        severity: 'warning',
+        file: `file-${index % 50}.mjs`,
+        line: index + 1,
+        message: '😀'.repeat(200),
+        note: '😀'.repeat(200),
+      }),
+    );
+  }
+
+  const summary = renderJobSummary(reportWith(findings), REPO_TARGET);
+  const bytes = Buffer.byteLength(summary, 'utf8');
+  assert.ok(bytes <= SUMMARY_SOFT_CAP, `summary is ${bytes} bytes`);
+  assert.ok(bytes < 1024 * 1024, 'GitHub rejects job summaries of 1 MiB or more');
+  assert.ok(summary.endsWith(`${SUMMARY_CUT_LINE}\n`), 'an oversized summary must end with the plain cut line');
+  assert.ok(!summary.includes('\uFFFD'), 'the byte cut must not split a UTF-8 code point');
+});
+
+test('rows with much text leave room for the count of the rest and the tables', () => {
+  const findings = Array.from({ length: 51 }, (_, index) =>
+    finding({ file: `file-${index}.mjs`, line: index + 1, message: '@'.repeat(200), note: '@'.repeat(200) }),
+  );
+  const summary = renderJobSummary(reportWith(findings), REPO_TARGET);
+  assert.match(summary, /and \d+ more findings not listed/);
+  assert.ok(summary.includes('| Severity | Rule | Findings |'));
+  assert.ok(!summary.includes(SUMMARY_CUT_LINE));
 });
 
 test('renderJobSummary notes incomplete scans and handles empty reports', () => {
@@ -404,7 +533,7 @@ test('writeJobSummary appends to GITHUB_STEP_SUMMARY and skips when unset', () =
     };
     assert.equal(writeJobSummary(env, reportWith([finding()])), true);
     const written = fs.readFileSync(summaryFile, 'utf8');
-    assert.ok(written.includes('| Severity | Rule | Location | Message | T3 Code |'));
+    assert.ok(written.includes('| Severity | Rule | Location | Message | Note | T3 Code |'));
     assert.ok(written.includes('app.t3.codes/new?prompt='));
 
     assert.equal(writeJobSummary({}, reportWith([finding()])), false);
@@ -478,7 +607,7 @@ test('fast-check escaped summary text never leaks markdown, html, mentions or in
   );
 });
 
-test('fast-check safe path and rule id checks never accept outside their grammars', () => {
+test('fast-check safe path, rule id and repository checks never accept outside their grammars', () => {
   fc.assert(
     fc.property(hostileText, (input) => {
       if (isSafeFilePath(input)) {
@@ -502,7 +631,7 @@ test('fast-check safe path and rule id checks never accept outside their grammar
 test('fast-check prompts never contain finding messages or evidence', () => {
   fc.assert(
     fc.property(hostileText, hostileText, hostileText, (ruleId, file, message) => {
-      const entry = finding({ ruleId, file, message, related: [{ file, line: 1, column: 1, message }] });
+      const entry = finding({ ruleId, file, message, note: message, related: [{ file, line: 1, column: 1, message }] });
       const prompt = buildPrompt(entry);
       if (prompt === null) return;
       assert.ok(prompt.length <= PROMPT_MAX);
@@ -521,7 +650,7 @@ test('fast-check prompts never contain finding messages or evidence', () => {
 test('fast-check rendered summaries keep every data row structurally safe', () => {
   fc.assert(
     fc.property(hostileText, hostileText, hostileText, hostileText, (ruleId, file, message, severity) => {
-      const entry = finding({ ruleId, file, message, severity });
+      const entry = finding({ ruleId, file, message, note: message, severity });
       const summary = renderJobSummary(reportWith([entry]), REPO_TARGET);
       assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f]/.test(summary), 'control character in summary');
       const withoutLinks = summary.split('[Open in T3 Code](').join('');
@@ -530,7 +659,7 @@ test('fast-check rendered summaries keep every data row structurally safe', () =
         assert.equal(unescapedCount(line, ']'), 0);
       }
       for (const row of tableRows(summary)) {
-        assert.equal(unescapedCount(row, '|'), 6, `row pipe count wrong: ${JSON.stringify(row)}`);
+        assert.equal(unescapedCount(row, '|'), 7, `row pipe count wrong: ${JSON.stringify(row)}`);
       }
     }),
     { seed: 0x7006, numRuns: 200 },
@@ -581,7 +710,7 @@ function makeMainEnv(workspace, overrides = {}) {
   return {
     GITHUB_WORKSPACE: workspace,
     GITHUB_OUTPUT: path.join(workspace, 'github-output.txt'),
-    INPUT_VERSION: '0.13.0',
+    INPUT_VERSION: '0.15.0',
     INPUT_PATH: 'target',
     INPUT_SEVERITY: 'critical',
     INPUT_FORMAT: 'sarif',

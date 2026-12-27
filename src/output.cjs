@@ -7,6 +7,7 @@
  */
 
 const fs = require('node:fs');
+const { singleLine } = require('./text.cjs');
 
 /**
  * Escape a value embedded in a workflow command so it cannot smuggle command
@@ -18,20 +19,21 @@ function escapeCommandValue(value) {
   return String(value).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 }
 
+/** The runner also reads the older `##[command]` form anywhere in a plain line. */
 function info(message) {
-  process.stdout.write(`${message}\n`);
+  process.stdout.write(`${singleLine(message).replace(/##\[/g, '## [')}\n`);
 }
 
 function error(message) {
-  process.stdout.write(`::error::${escapeCommandValue(message)}\n`);
+  process.stdout.write(`::error::${escapeCommandValue(singleLine(message))}\n`);
 }
 
 function notice(message) {
-  process.stdout.write(`::notice::${escapeCommandValue(message)}\n`);
+  process.stdout.write(`::notice::${escapeCommandValue(singleLine(message))}\n`);
 }
 
 function warning(message) {
-  process.stdout.write(`::warning::${escapeCommandValue(message)}\n`);
+  process.stdout.write(`::warning::${escapeCommandValue(singleLine(message))}\n`);
 }
 
 /**

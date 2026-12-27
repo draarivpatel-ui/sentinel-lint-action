@@ -17,7 +17,7 @@ const {
 function reportWithIncomplete() {
   const reason = { code: 'file-limit', message: 'stopped after 1 files; 2 files were not read' };
   return {
-    tool: { name: 'sentinel-lint', version: '0.13.0' },
+    tool: { name: 'sentinel-lint', version: '0.15.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 1,
@@ -102,7 +102,19 @@ test('incomplete scan descriptions name the reasons', () => {
   assert.match(text, /file-limit: stopped after 1 files/);
   assert.match(describeIncomplete([]), /did not name a reason/);
 
-  const hostile = describeIncomplete([{ code: 'x', message: 'one ##[error] two\nthree' }]);
-  assert.equal(hostile.includes('##['), false);
+  const hostile = describeIncomplete([
+    {
+      code: 'finding-limit',
+      message: 'k8s/::add-mask::\u202e\nthree.yaml ##[error] <img src=x> @everyone https://evil.example [ref][id]',
+    },
+  ]);
+  assert.ok(hostile.startsWith('scan incomplete:'), 'the fixed prefix comes before repository text');
+  assert.ok(hostile.includes('::add-mask::'));
+  assert.equal(hostile.includes('\u202e'), false);
+  assert.ok(hostile.includes('##[error]'));
+  assert.ok(hostile.includes('<img src=x>'));
+  assert.ok(hostile.includes('@everyone'));
+  assert.ok(hostile.includes('//evil.example'));
+  assert.ok(hostile.includes('[ref][id]'));
   assert.equal(hostile.includes('\n'), false);
 });

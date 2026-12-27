@@ -13,11 +13,11 @@ const {
 
 /**
  * A representative scan report in the exact reportVersion 1 shape produced
- * by the published sentinel-lint 0.13.0 scanner.
+ * by the published sentinel-lint 0.15.0 scanner.
  */
 function sampleReport() {
   return {
-    tool: { name: 'sentinel-lint', version: '0.13.0' },
+    tool: { name: 'sentinel-lint', version: '0.15.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 1,
@@ -96,7 +96,7 @@ test('the conversion produces a valid SARIF 2.1.0 envelope', () => {
   assert.equal(sarif.runs.length, 1);
   const run = sarif.runs[0];
   assert.equal(run.tool.driver.name, 'sentinel-lint');
-  assert.equal(run.tool.driver.version, '0.13.0');
+  assert.equal(run.tool.driver.version, '0.15.0');
   assert.equal(run.tool.driver.informationUri, 'https://github.com/draarivpatel-ui/sentinel-lint');
   assert.ok(Array.isArray(run.tool.driver.rules));
   assert.ok(Array.isArray(run.results));
@@ -138,6 +138,34 @@ test('severity levels map exactly like the upstream scanner reporter', () => {
   const byRule = new Map(sarif.runs[0].results.map((r) => [r.ruleId, r.level]));
   assert.equal(byRule.get('repo/missing-security-policy'), 'warning');
   assert.equal(byRule.get('repo/child-process-injection'), 'error');
+});
+
+test('finding notes join the SARIF message with only the two link guards and no control characters', () => {
+  const report = sampleReport();
+  const note =
+    'Only project text writes docs/x.md [x](https://evil.example) <https://evil.example> ' +
+    '<img src=x> @everyone www.evil.example [ref][id] ::add-mask:: \u001b\u202e';
+  report.findings[1].note = note;
+
+  const sarif = jsonReportToSarif(report);
+  const result = sarif.runs[0].results.find((entry) => entry.ruleId === 'repo/child-process-injection');
+  assert.ok(result.message.text.includes('Only project text writes docs/x.md'));
+  assert.ok(!result.message.text.includes('](https://evil.example)'));
+  assert.ok(!result.message.text.includes('<https://evil.example'));
+  assert.ok(result.message.text.includes('] (https://evil.example)'));
+  assert.ok(result.message.text.includes('< https://evil.example'));
+  assert.ok(result.message.text.includes('//evil.example'));
+  assert.ok(result.message.text.includes('www.evil.example'));
+  assert.ok(result.message.text.includes('<img src=x>'));
+  assert.ok(result.message.text.includes('@everyone'));
+  assert.ok(result.message.text.includes('[ref][id]'));
+  assert.ok(result.message.text.includes('::add-mask::'));
+  assert.ok(!result.message.text.includes(': :add-mask: :'));
+  assert.ok(!/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/.test(result.message.text));
+
+  const withoutNote = { ...report.findings[1] };
+  delete withoutNote.note;
+  assert.equal(fingerprintFor(report.findings[1]), fingerprintFor(withoutNote), 'a note must not change alert identity');
 });
 
 test('ruleIndex points at the matching driver rule', () => {

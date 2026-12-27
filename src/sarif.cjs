@@ -14,6 +14,7 @@
  */
 
 const { createHash } = require('node:crypto');
+const { singleLine } = require('./text.cjs');
 
 const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
 const SARIF_VERSION = '2.1.0';
@@ -74,9 +75,9 @@ function fingerprintFor(finding) {
   return createHash('sha256').update(material, 'utf8').digest('hex').slice(0, 32);
 }
 
-/** Viewers turn "[text](target)" in a message into a link. */
+/** Viewers turn "[text](target)" and "<https://...>" in a message into a link. */
 function messageText(text) {
-  return String(text).replace(/\]\(/g, '] (');
+  return singleLine(text).replace(/\]\(/g, '] (').replace(/<(?=[a-z][a-z0-9+.-]*:)/gi, '< ');
 }
 
 function taxonomyTag(value) {
@@ -157,6 +158,7 @@ function sarifRule(rule, fallbackDocsUrl, fallbackFix) {
 }
 
 function sarifResult(finding, ruleIndex) {
+  const note = typeof finding.note === 'string' && finding.note.length > 0 ? finding.note : null;
   const relatedLocations = (Array.isArray(finding.related) ? finding.related : [])
     .filter((entry) => entry && typeof entry === 'object')
     .map((entry, index) => {
@@ -172,7 +174,7 @@ function sarifResult(finding, ruleIndex) {
   const result = {
     ruleId: finding.ruleId,
     level: LEVEL_BY_SEVERITY[finding.severity] || 'warning',
-    message: { text: messageText(finding.message) },
+    message: { text: messageText(note === null ? finding.message : `${finding.message} ${note}`) },
     locations: [sarifLocation(finding)],
     partialFingerprints: {
       'sentinelLintFindingHash/v1': fingerprintFor(finding),
@@ -304,6 +306,7 @@ module.exports = {
   INFORMATION_URI,
   artifactUri,
   fingerprintFor,
+  messageText,
   jsonReportToSarif,
   serializeSarif,
 };
