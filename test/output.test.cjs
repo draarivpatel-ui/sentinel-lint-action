@@ -20,6 +20,11 @@ async function captured(fn) {
   return chunks.join('');
 }
 
+test('a plain log line cannot carry a runner command', async () => {
+  const line = await captured(() => info('scanning target ##[error]now'));
+  assert.equal(line, 'scanning target ## [error]now\n');
+});
+
 test('log helpers clean control characters and keep fixed prefixes without changing visible text', async () => {
   const hostile = '::add-mask:: ##[error] <img src=x> @everyone https://evil.example [ref][id] \u202e\nnext';
   for (const [fn, prefix] of [

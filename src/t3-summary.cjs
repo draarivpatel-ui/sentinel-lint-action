@@ -49,6 +49,8 @@ const MAX_LISTED_FINDINGS = 50;
 
 /** The rendered summary stays far under GitHub's 1 MiB job summary limit, measured as UTF-8 bytes. */
 const SUMMARY_SOFT_CAP = 250000;
+/** Finding rows stop here, so the line that counts the rest and the tables below still fit. */
+const ROWS_SOFT_CAP = 150000;
 const MESSAGE_DISPLAY_MAX = 200;
 const NOTE_DISPLAY_MAX = 200;
 const LOCATION_DISPLAY_MAX = 160;
@@ -115,7 +117,7 @@ function sliceUtf8Bytes(value, maxBytes) {
 function capSummaryBytes(markdown) {
   const text = String(markdown);
   if (Buffer.byteLength(text, 'utf8') <= SUMMARY_SOFT_CAP) return text;
-  const suffix = `${SUMMARY_CUT_LINE}\n`;
+  const suffix = `\n${SUMMARY_CUT_LINE}\n`;
   const budget = SUMMARY_SOFT_CAP - Buffer.byteLength(suffix, 'utf8');
   let kept = sliceUtf8Bytes(text, budget);
   const lastNewline = kept.lastIndexOf('\n');
@@ -438,7 +440,7 @@ function renderJobSummary(report, target) {
       if (listed >= MAX_LISTED_FINDINGS) break;
       const row = renderRow(finding, target);
       const rowBytes = Buffer.byteLength(row, 'utf8');
-      if (size + rowBytes + 1 > SUMMARY_SOFT_CAP) break;
+      if (size + rowBytes + 1 > ROWS_SOFT_CAP) break;
       lines.push(row);
       size += rowBytes + 1;
       listed += 1;

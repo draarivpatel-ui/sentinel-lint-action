@@ -131,15 +131,18 @@ scanned repository, so every rendered form treats it like the message:
 
 sentinel-lint 0.15.0 lowers findings of `actions/script-injection`,
 `actions/env-file-injection` and `actions/expression-dataflow` to `warning`
-when only the project itself can set the input and everything else in the
-script is known. The scanner's own action calls the error threshold
+when only the project itself can set the input and every expression, variable
+and command output in the whole script of the step is known as well
+([who can write an input](https://github.com/draarivpatel-ui/sentinel-lint/blob/v0.15.0/docs/rules.md#who-can-write-an-input)).
+The scanner's own action calls the error threshold
 `fail-on: high`; this action spells the same gate as `severity: error` with
 `fail-on-findings: 'true'`. Those steps can now pass where they failed
 before. Inputs that can only be true, false or a number are no longer
-reported by these injection rules. A last stage `FROM scratch` image that
-only takes files is now `info` for `container/missing-non-root-user`. Either
-change can turn a step with the default `severity: warning` from red to
-green. To keep the old severity for direct shell interpolation, put this in
+reported by `actions/script-injection`, `actions/github-script-injection` and
+`actions/env-file-injection`. A last stage `FROM scratch` image that only takes
+files is now `info` for `container/missing-non-root-user`, unless it adds an
+archive. Either change can turn a step with the default `severity: warning`
+from red to green. To keep the old severity for direct shell interpolation, put this in
 `.sentinelrc.json` at the scan root:
 
 ```json

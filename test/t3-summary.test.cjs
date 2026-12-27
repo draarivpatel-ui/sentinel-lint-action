@@ -497,6 +497,16 @@ test('a hostile repository cannot push the rendered summary over the byte limit'
   assert.ok(!summary.includes('\uFFFD'), 'the byte cut must not split a UTF-8 code point');
 });
 
+test('rows with much text leave room for the count of the rest and the tables', () => {
+  const findings = Array.from({ length: 51 }, (_, index) =>
+    finding({ file: `file-${index}.mjs`, line: index + 1, message: '@'.repeat(200), note: '@'.repeat(200) }),
+  );
+  const summary = renderJobSummary(reportWith(findings), REPO_TARGET);
+  assert.match(summary, /and \d+ more findings not listed/);
+  assert.ok(summary.includes('| Severity | Rule | Findings |'));
+  assert.ok(!summary.includes(SUMMARY_CUT_LINE));
+});
+
 test('renderJobSummary notes incomplete scans and handles empty reports', () => {
   const incomplete = renderJobSummary(
     reportWith([finding()], {

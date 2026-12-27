@@ -19,8 +19,9 @@ function escapeCommandValue(value) {
   return String(value).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 }
 
+/** The runner also reads the older `##[command]` form anywhere in a plain line. */
 function info(message) {
-  process.stdout.write(`${singleLine(message)}\n`);
+  process.stdout.write(`${singleLine(message).replace(/##\[/g, '## [')}\n`);
 }
 
 function error(message) {
