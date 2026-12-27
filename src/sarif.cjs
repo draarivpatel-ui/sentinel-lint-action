@@ -14,7 +14,7 @@
  */
 
 const { createHash } = require('node:crypto');
-const { displayLine } = require('./text.cjs');
+const { singleLine } = require('./text.cjs');
 
 const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
 const SARIF_VERSION = '2.1.0';
@@ -75,9 +75,9 @@ function fingerprintFor(finding) {
   return createHash('sha256').update(material, 'utf8').digest('hex').slice(0, 32);
 }
 
-/** Scan-controlled message text must not become markup, a link or a mention in a viewer. */
+/** Viewers turn "[text](target)" and "<https://...>" in a message into a link. */
 function messageText(text) {
-  return displayLine(text);
+  return singleLine(text).replace(/\]\(/g, '] (').replace(/<(?=[a-z][a-z0-9+.-]*:)/gi, '< ');
 }
 
 function taxonomyTag(value) {

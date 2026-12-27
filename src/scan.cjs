@@ -13,7 +13,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { displayLine } = require('./text.cjs');
+const { singleLine } = require('./text.cjs');
 
 class ScanError extends Error {
   constructor(message) {
@@ -103,11 +103,11 @@ function runScan({ binPath, scanPath, severity, failOnFindings, jsonReportPath, 
 }
 
 function oneLine(value) {
-  return displayLine(value).trim();
+  return singleLine(value).trim();
 }
 
 function detail(value) {
-  return displayLine(value).slice(0, 2000);
+  return singleLine(value).slice(0, 2000);
 }
 
 /**

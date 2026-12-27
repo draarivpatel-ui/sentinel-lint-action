@@ -166,16 +166,16 @@ test('project-only inputs are warnings with notes and severity error stays green
   assert.ok(prompts.length >= 1);
   for (const prompt of prompts) {
     assert.ok(!prompt.includes('write access'), 'a note must not enter a T3 draft prompt');
-    assert.ok(!prompt.includes('.github/workflows/ci.yml'), 'a repository path must not enter a T3 draft prompt');
+    assert.ok(prompt.includes('in the file ".github/workflows/dispatch.yml"'), 'the safe repository path must stay in a T3 draft prompt');
   }
 });
 
-test('hostile action text is neutralized in a real text overview and SARIF report', { skip: SKIP }, async (t) => {
+test('hostile action text stays copyable in a real text overview and SARIF report', { skip: SKIP }, async (t) => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-hostile-actions-'));
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
   const workflows = path.join(workspace, 'target', '.github', 'workflows');
   fs.mkdirSync(workflows, { recursive: true });
-  const hostileA = 'octocat/::add-mask:: ::set-output <img src=x> @everyone https://evil.example [ref][id]';
+  const hostileA = 'octocat/::add-mask:: ::set-output <img src=x> @everyone https://evil.example [ref][id]\u202e';
   const hostileB = 'octocat/second::add-mask:: <b>@everyone www.evil.example [x][y]';
   const steps = [];
   for (let index = 0; index < 18; index += 1) {
@@ -192,30 +192,33 @@ test('hostile action text is neutralized in a real text overview and SARIF repor
   const text = fs.readFileSync(readOutputs(textRun.outputFile).get('report-file'), 'utf8');
   assert.ok(text.includes('Findings by rule:'), 'the invented workflow must produce a long report overview');
   assert.match(text, /npx sentinel-lint@0\.15\.0 explain [a-z0-9/-]+/, 'the installed rule reference must select a real explain command');
-  assert.ok(!text.includes('::add-mask::'));
-  assert.ok(!text.includes('::set-output'));
-  assert.ok(!text.includes('<img'));
-  assert.ok(!text.includes('<b>'));
-  assert.ok(!text.includes('@everyone'));
-  assert.ok(!text.includes('https://evil.example'));
-  assert.ok(!text.includes('www.evil.example'));
-  assert.ok(!text.includes('[ref][id]'));
-  assert.ok(!text.includes('[x][y]'));
+  assert.ok(text.includes('::add-mask::'));
+  assert.ok(text.includes('::set-output'));
+  assert.ok(text.includes('<img src=x>'));
+  assert.ok(text.includes('<b>@everyone'));
+  assert.ok(text.includes('@everyone'));
+  assert.ok(text.includes('https://evil.example'));
+  assert.ok(text.includes('www.evil.example'));
+  assert.ok(text.includes('[ref][id]'));
+  assert.ok(text.includes('[x][y]'));
+  assert.ok(!text.includes('\u202e'));
+  assert.ok(!text.includes(': :add-mask: :'));
 
   const sarifRun = makeEnv(workspace, { INPUT_FORMAT: 'sarif', 'INPUT_FAIL-ON-FINDINGS': 'false' });
   assert.equal(await run(sarifRun.env), 0);
   const sarif = JSON.parse(fs.readFileSync(readOutputs(sarifRun.outputFile).get('sarif-file'), 'utf8'));
   const messages = sarif.runs[0].results.map((entry) => entry.message.text).join('\n');
-  assert.ok(messages.includes(': :add-mask: :'), 'the hostile action must reach this test as scan data');
-  assert.ok(!messages.includes('::add-mask::'));
-  assert.ok(!messages.includes('::set-output'));
-  assert.ok(!messages.includes('<img'));
-  assert.ok(!messages.includes('<b>'));
-  assert.ok(!messages.includes('@everyone'));
-  assert.ok(!messages.includes('https://evil.example'));
-  assert.ok(!messages.includes('www.evil.example'));
-  assert.ok(!messages.includes('[ref][id]'));
-  assert.ok(!messages.includes('[x][y]'));
+  assert.ok(messages.includes('::add-mask::'), 'the hostile action must reach this test as scan data');
+  assert.ok(messages.includes('::set-output'));
+  assert.ok(messages.includes('<img src=x>'));
+  assert.ok(messages.includes('<b>@everyone'));
+  assert.ok(messages.includes('@everyone'));
+  assert.ok(messages.includes('https://evil.example'));
+  assert.ok(messages.includes('www.evil.example'));
+  assert.ok(messages.includes('[ref][id]'));
+  assert.ok(messages.includes('[x][y]'));
+  assert.ok(!messages.includes('\u202e'));
+  assert.ok(!messages.includes(': :add-mask: :'));
 });
 
 test('a hostile repository with huge action names cannot overflow the job summary', { skip: SKIP }, async (t) => {

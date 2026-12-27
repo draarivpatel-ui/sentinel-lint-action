@@ -105,17 +105,16 @@ test('incomplete scan descriptions name the reasons', () => {
   const hostile = describeIncomplete([
     {
       code: 'finding-limit',
-      message: 'k8s/::add-mask::\u202e.yaml ##[error] <img src=x> @everyone https://evil.example [ref][id]\nthree',
+      message: 'k8s/::add-mask::\u202e\nthree.yaml ##[error] <img src=x> @everyone https://evil.example [ref][id]',
     },
   ]);
-  assert.equal(hostile.includes('::add-mask::'), false);
+  assert.ok(hostile.startsWith('scan incomplete:'), 'the fixed prefix comes before repository text');
+  assert.ok(hostile.includes('::add-mask::'));
   assert.equal(hostile.includes('\u202e'), false);
-  assert.equal(hostile.includes('##['), false);
-  assert.equal(hostile.includes('<img'), false);
-  assert.equal(hostile.includes('@everyone'), false);
-  assert.equal(hostile.includes('https://evil.example'), false);
-  assert.equal(hostile.includes('[ref][id]'), false);
+  assert.ok(hostile.includes('##[error]'));
+  assert.ok(hostile.includes('<img src=x>'));
+  assert.ok(hostile.includes('@everyone'));
+  assert.ok(hostile.includes('https://evil.example'));
+  assert.ok(hostile.includes('[ref][id]'));
   assert.equal(hostile.includes('\n'), false);
-  assert.ok(hostile.includes(': :add-mask: :'));
-  assert.ok(hostile.includes('## [error]'));
 });

@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { needsOverview, openFindings, renderOverviewLines } = require('./overview.cjs');
-const { displayLine } = require('./text.cjs');
+const { singleLine } = require('./text.cjs');
 
 const SEVERITY_ORDER = Object.freeze({ critical: 0, error: 1, warning: 2, info: 3 });
 
@@ -99,23 +99,23 @@ function renderTextReport(report, options = {}) {
       lines.push('incomplete scan: at least one part could not be checked, but the report did not name a reason');
     } else {
       lines.push(`incomplete scan: ${incomplete.length} ${incomplete.length === 1 ? 'part' : 'parts'} could not be checked`);
-      for (const reason of incomplete) lines.push(`  ${displayLine(reason.code)}: ${displayLine(reason.message)}`);
+      for (const reason of incomplete) lines.push(`  ${singleLine(reason.code)}: ${singleLine(reason.message)}`);
     }
     lines.push('');
   }
 
   const findings = [...report.findings].sort(compareFindings);
   for (const finding of findings) {
-    lines.push(`${displayLine(finding.severity)}  ${displayLine(finding.ruleId)}  ${displayLine(locationFor(finding))}`);
-    lines.push(`  ${displayLine(finding.message)}`);
-    if (typeof finding.note === 'string' && finding.note.length > 0) lines.push(`  note: ${displayLine(finding.note)}`);
-    if (finding.fix) lines.push(`  fix: ${displayLine(finding.fix)}`);
+    lines.push(`${singleLine(finding.severity)}  ${singleLine(finding.ruleId)}  ${singleLine(locationFor(finding))}`);
+    lines.push(`  ${singleLine(finding.message)}`);
+    if (typeof finding.note === 'string' && finding.note.length > 0) lines.push(`  note: ${singleLine(finding.note)}`);
+    if (finding.fix) lines.push(`  fix: ${singleLine(finding.fix)}`);
     if (Array.isArray(finding.related)) {
       for (const entry of finding.related) {
         if (!entry || typeof entry !== 'object') continue;
-        const kind = entry.kind ? ` [${displayLine(entry.kind)}]` : '';
+        const kind = entry.kind ? ` [${singleLine(entry.kind)}]` : '';
         lines.push(
-          `  related${kind}: ${displayLine(locationFor(entry))}${entry.message ? `  ${displayLine(entry.message)}` : ''}`,
+          `  related${kind}: ${singleLine(locationFor(entry))}${entry.message ? `  ${singleLine(entry.message)}` : ''}`,
         );
       }
     }
@@ -129,8 +129,8 @@ function renderTextReport(report, options = {}) {
   if (diagnostics.length > 0) {
     lines.push(`diagnostics: ${diagnostics.length}`);
     for (const diagnostic of diagnostics) {
-      const rule = diagnostic.ruleId ? ` (${displayLine(diagnostic.ruleId)})` : '';
-      lines.push(`  ${displayLine(diagnostic.code)}${rule}: ${displayLine(diagnostic.message)}`);
+      const rule = diagnostic.ruleId ? ` (${singleLine(diagnostic.ruleId)})` : '';
+      lines.push(`  ${singleLine(diagnostic.code)}${rule}: ${singleLine(diagnostic.message)}`);
     }
     lines.push('');
   }

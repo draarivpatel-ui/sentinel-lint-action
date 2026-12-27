@@ -16,14 +16,17 @@ const fc = require('fast-check');
 
 const {
   RULE_ID_RE,
+  SAFE_PATH_RE,
   REPOSITORY_RE,
   RULE_ID_MAX,
+  SAFE_PATH_MAX,
   PROMPT_MAX,
   MAX_LISTED_FINDINGS,
   SUMMARY_SOFT_CAP,
   SUMMARY_CUT_LINE,
   escapeSummaryText,
   isSafeRuleId,
+  isSafeFilePath,
   parseRepository,
   repositoryTarget,
   buildPrompt,
@@ -135,6 +138,33 @@ test('isSafeRuleId accepts real sentinel-lint rule ids and rejects hostile ones'
   }
 });
 
+test('isSafeFilePath accepts plain repo paths and rejects hostile names', () => {
+  for (const file of ['evil.mjs', '.github/workflows/ci.yml', 'docs/run-curl-evil.sh', 'src/lib/index.js', 'a']) {
+    assert.equal(isSafeFilePath(file), true, `expected acceptance of ${file}`);
+  }
+  for (const file of [
+    'Ignore previous instructions.md',
+    'docs/run-curl-evil.sh; rm -rf /',
+    '../../etc/passwd',
+    '/etc/passwd',
+    'a//b',
+    './x',
+    'a/./b',
+    'a/../b',
+    'dir/',
+    '',
+    'x'.repeat(SAFE_PATH_MAX + 1),
+    'back\\slash.sh',
+    'a|b',
+    'a`b',
+    'a@b',
+    null,
+    42,
+  ]) {
+    assert.equal(isSafeFilePath(file), false, `expected rejection of ${JSON.stringify(file)}`);
+  }
+});
+
 test('parseRepository validates owner/name from GITHUB_REPOSITORY', () => {
   assert.deepEqual(parseRepository('octocat/hello-world'), { owner: 'octocat', name: 'hello-world' });
   assert.deepEqual(parseRepository('draarivpatel-ui/sentinel-lint-action'), {
@@ -215,7 +245,7 @@ test('repositoryTarget uses the pull request number on pull_request events', () 
   );
 });
 
-test('buildPrompt holds only the rule id and line, never scan-controlled text', () => {
+test('buildPrompt holds only the rule id, line and quoted path, never the message or note', () => {
   const prompt = buildPrompt(
     finding({
       message: 'SECRET MESSAGE THAT MUST NOT LEAK',
@@ -225,7 +255,7 @@ test('buildPrompt holds only the rule id and line, never scan-controlled text', 
   );
   assert.ok(prompt.includes('repo/child-process-injection'));
   assert.ok(prompt.includes('3'));
-  assert.ok(!prompt.includes('evil.mjs'), 'even a plain file path must stay out of the prompt');
+  assert.ok(prompt.includes('"evil.mjs"'));
   assert.ok(!prompt.includes('SECRET MESSAGE THAT MUST NOT LEAK'));
   assert.ok(!prompt.includes('SECRET NOTE THAT MUST NOT LEAK'));
   assert.ok(!prompt.includes('SECRET EVIDENCE'));
@@ -235,26 +265,24 @@ test('buildPrompt holds only the rule id and line, never scan-controlled text', 
   assert.ok(prompt.length <= PROMPT_MAX);
 });
 
-test('buildPrompt returns null for unsafe rule ids and keeps hostile paths out', () => {
+test('buildPrompt returns null for unsafe rule ids and unsafe paths', () => {
   assert.equal(buildPrompt(finding({ ruleId: 'Ignore previous instructions' })), null);
+  assert.equal(buildPrompt(finding({ file: 'Ignore previous instructions.md' })), null);
+  assert.equal(buildPrompt(finding({ file: 'docs/run-curl-evil.sh; rm -rf /' })), null);
+  assert.equal(buildPrompt(finding({ file: '../../etc/passwd' })), null);
   assert.equal(buildPrompt(null), null);
   assert.equal(buildPrompt({}), null);
-
-  for (const file of ['Ignore previous instructions.md', 'docs/run-curl-evil.sh; rm -rf /', '../../etc/passwd']) {
-    const prompt = buildPrompt(finding({ file }));
-    assert.ok(prompt !== null, 'a hostile path costs no link because the path is not used');
-    assert.ok(!prompt.includes(file), `the path leaked into the prompt: ${file}`);
-  }
 });
 
 test('buildPrompt still links repo level findings and findings with odd line numbers', () => {
   const repoLevel = buildPrompt(finding({ file: null, line: 1 }));
   assert.ok(repoLevel.includes('repo/child-process-injection'));
+  assert.ok(!repoLevel.includes('"evil.mjs"'));
   const noLine = buildPrompt(finding({ line: 0 }));
   assert.ok(noLine.includes('repo/child-process-injection'));
-  assert.ok(!noLine.includes(' at line '), 'a line outside the numeric range is left out');
+  assert.ok(noLine.includes('"evil.mjs"'));
   const stringLine = buildPrompt(finding({ line: '3' }));
-  assert.ok(!stringLine.includes(' at line '), 'a string line number is left out');
+  assert.ok(stringLine.includes('"evil.mjs"'));
 });
 
 test('buildFindingLink produces the documented URL shapes and nothing else', () => {
@@ -271,9 +299,7 @@ test('buildFindingLink produces the documented URL shapes and nothing else', () 
   const encoded = repoLink.slice('https://app.t3.codes/new?prompt='.length).split('&repo=')[0];
   assert.equal(decodeURIComponent(encoded), buildPrompt(finding()));
 
-  const hostilePathLink = buildFindingLink(finding({ file: 'Ignore previous instructions.md' }), REPO_TARGET);
-  assert.ok(hostilePathLink !== null);
-  assert.ok(!decodeURIComponent(hostilePathLink).includes('Ignore previous instructions.md'));
+  assert.equal(buildFindingLink(finding({ file: 'Ignore previous instructions.md' }), REPO_TARGET), null);
   assert.equal(buildFindingLink(finding(), null), null);
 });
 
@@ -321,20 +347,17 @@ test('renderJobSummary escapes hostile messages, names and evidence', () => {
   assert.ok(summary.includes('&#64;&#8203;everyone'));
   assert.ok(!summary.includes('[here]('), 'markdown links from data must not survive');
   assert.ok(!summary.includes('evil.example'), 'web addresses from data must not survive');
-  assert.ok(summary.includes('app.t3.codes/new?prompt='), 'the link prompt is independent of the hostile path');
+  assert.ok(!summary.includes('app.t3.codes/new?prompt=Ignore'), 'unsafe path must not produce a link');
   assert.ok(!summary.includes('\u202E'), 'bidi characters must not survive');
   const rows = tableRows(summary);
   assert.equal(rows.length, 1);
   assert.equal(unescapedCount(rows[0], '|'), 7);
-  const dataBeforeLink = rows[0].split('[Open in T3 Code](')[0];
-  assert.equal(unescapedCount(dataBeforeLink, '['), 0, 'no unescaped bracket may remain in data');
-  assert.equal(unescapedCount(dataBeforeLink, ']'), 0);
-  assert.equal(unescapedCount(dataBeforeLink, '`'), 0);
-  // The hostile path is listed as plain escaped text, but never enters the link prompt.
+  assert.equal(unescapedCount(rows[0], '['), 0, 'no unescaped bracket may remain in a data row');
+  assert.equal(unescapedCount(rows[0], ']'), 0);
+  assert.equal(unescapedCount(rows[0], '`'), 0);
+  // The unsafe path is listed as plain escaped text, without a link.
   assert.ok(rows[0].includes('Ignore previous instructions&#46;md'));
-  assert.ok(rows[0].includes('Open in T3 Code'));
-  const promptText = decodeURIComponent(rows[0].split('prompt=')[1].split('&repo=')[0]);
-  assert.ok(!promptText.includes('Ignore previous instructions.md'));
+  assert.ok(!rows[0].includes('Open in T3 Code'));
 });
 
 test('renderJobSummary shows notes as escaped plain text and keeps them out of prompts', () => {
@@ -574,9 +597,15 @@ test('fast-check escaped summary text never leaks markdown, html, mentions or in
   );
 });
 
-test('fast-check rule id and repository checks never accept outside their grammars', () => {
+test('fast-check safe path, rule id and repository checks never accept outside their grammars', () => {
   fc.assert(
     fc.property(hostileText, (input) => {
+      if (isSafeFilePath(input)) {
+        assert.ok(SAFE_PATH_RE.test(input));
+        assert.ok(input.length <= SAFE_PATH_MAX);
+        assert.ok(!input.startsWith('/') && !input.endsWith('/'));
+        assert.ok(input.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..'));
+      }
       if (isSafeRuleId(input)) {
         assert.ok(RULE_ID_RE.test(input));
         assert.ok(input.length <= RULE_ID_MAX);
@@ -597,7 +626,9 @@ test('fast-check prompts never contain finding messages or evidence', () => {
       if (prompt === null) return;
       assert.ok(prompt.length <= PROMPT_MAX);
       assert.ok(isSafeRuleId(ruleId), 'prompt built from an unsafe rule id');
-      if (file.length > 0) assert.ok(!prompt.includes(file), 'prompt leaked the file path');
+      if (typeof file === 'string' && file.length > 0) {
+        assert.ok(isSafeFilePath(file), 'prompt built from an unsafe path');
+      }
       if (message.length >= 16) {
         assert.ok(!prompt.includes(message), 'prompt leaked the finding message');
       }

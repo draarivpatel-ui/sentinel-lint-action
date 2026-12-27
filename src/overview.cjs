@@ -7,7 +7,7 @@
  * of this action.
  */
 
-const { displayLine, singleLine } = require('./text.cjs');
+const { singleLine } = require('./text.cjs');
 
 const SEVERITY_RANK = Object.freeze({ info: 0, warning: 1, error: 2, critical: 3 });
 const UNPINNED_ACTION = 'actions/unpinned-action';
@@ -152,7 +152,7 @@ function needsOverview(report) {
 
 function locationFor(finding) {
   if (typeof finding.file !== 'string' || finding.file.length === 0) return '(repository)';
-  return `${displayLine(finding.file)}:${finding.line}:${finding.column}`;
+  return `${singleLine(finding.file)}:${finding.line}:${finding.column}`;
 }
 
 /**
@@ -169,8 +169,8 @@ function renderOverviewLines(findings, { repository, scannerVersion, explainable
   if (places.length > 0) {
     lines.push('Fix these first:');
     for (const { finding, count } of places.slice(0, 5)) {
-      const severity = displayLine(finding.severity).toUpperCase().padEnd(8);
-      const rule = displayLine(finding.ruleId) + (count > 1 ? `, ${count - 1} more in this file` : '');
+      const severity = singleLine(finding.severity).toUpperCase().padEnd(8);
+      const rule = singleLine(finding.ruleId) + (count > 1 ? `, ${count - 1} more in this file` : '');
       lines.push(`  ${severity}  ${locationFor(finding)}  ${rule}`);
     }
     const rest = places.slice(5).reduce((sum, place) => sum + place.count, 0);
@@ -184,17 +184,17 @@ function renderOverviewLines(findings, { repository, scannerVersion, explainable
   const digits = Math.max(...rules.map((rule) => String(rule.count).length));
   const indent = ' '.repeat(2 + 8 + 2 + digits + 2);
   for (const rule of rules.slice(0, 12)) {
-    const severity = displayLine(rule.severity).toUpperCase().padEnd(8);
-    const lower = rule.lower.map((entry) => `, ${entry.count} more as ${displayLine(entry.severity)}`).join('');
+    const severity = singleLine(rule.severity).toUpperCase().padEnd(8);
+    const lower = rule.lower.map((entry) => `, ${entry.count} more as ${singleLine(entry.severity)}`).join('');
     const hasList = rule.actions.length + (rule.ownPlaces > 0 ? 1 : 0) > 1;
     const actions = hasList ? ', by action:' : '';
-    lines.push(`  ${severity}  ${String(rule.count).padStart(digits)}  ${displayLine(rule.ruleId)}${lower}${actions}`);
+    lines.push(`  ${severity}  ${String(rule.count).padStart(digits)}  ${singleLine(rule.ruleId)}${lower}${actions}`);
     if (!hasList) continue;
 
     const shown = rule.actions.slice(0, 5);
     const room = String(Math.max(rule.ownPlaces, ...shown.map((action) => action.places))).length;
     for (const { name, places: used } of shown) {
-      lines.push(`${indent}${String(used).padStart(room)} ${plural(used, 'place').padEnd(6)}  ${displayLine(name)}`);
+      lines.push(`${indent}${String(used).padStart(room)} ${plural(used, 'place').padEnd(6)}  ${singleLine(name)}`);
     }
     const more = rule.actions.length - shown.length;
     if (more > 0) lines.push(`${indent}${more} more ${plural(more, 'action')}`);

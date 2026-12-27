@@ -119,13 +119,14 @@ scanned repository, so every rendered form treats it like the message:
 
 - The plain text report prints it as `note: ...` below the finding.
 - The SARIF conversion appends it to the result message, as the scanner's
-  own SARIF does, and then applies the action's display hygiene so Markdown,
-  HTML, mentions and web addresses stay plain text. After
-  `github/codeql-action/upload-sarif`, that is the text code scanning uses in
-  its pull request review annotations.
+  own SARIF does. Control and bidirectional characters become spaces. The
+  visible scanner text otherwise stays as written, apart from the two SARIF
+  guards that keep `[text](target)` and `<https://...>` from becoming links.
+  After `github/codeql-action/upload-sarif`, that is the text code scanning
+  uses in its pull request review annotations.
 - The T3 Code job summary shows it in a `Note` column, escaped like the
   message so it cannot become Markdown, a link or a mention. T3 draft prompts
-  still contain only the rule id and line number, never the file path,
+  still contain only the rule id, line number and safe file path, never the
   message, note, evidence or file content.
 
 sentinel-lint 0.15.0 lowers findings of `actions/script-injection`,
@@ -172,7 +173,7 @@ report and the `scan-complete` output still show that the scan was incomplete.
 
 Set `t3-code-links: 'true'` to append a GitHub job summary
 (`GITHUB_STEP_SUMMARY`) that lists the findings in a table. Each finding
-whose rule id passes a strict safety pattern gets an
+whose rule id and file path pass strict safety patterns gets an
 "Open in T3 Code" link:
 
 ```yaml
@@ -197,13 +198,15 @@ mode, branch or worktree.
 The scanned repository can be hostile (a fork's pull request), so the links
 are built defensively:
 
-- The prompt holds only the rule id and the line number, each checked
-  against a strict pattern. File paths never enter a prompt because a
-  repository-controlled path can itself be written as an instruction. The
-  finding's message, note, evidence and file content never enter a prompt.
-- The prompt phrases the rule id and line number as quoted scan data and
-  asks the agent to explain the finding and propose a fix while running
-  nothing from the repository. Read the draft before sending it.
+- The prompt holds only the rule id, the line number and the file path, each
+  checked against a strict pattern. The finding's message, note, evidence and
+  file content never enter a prompt. A finding whose path does not match the
+  safe pattern (letters, digits and `. _ - /` only, with a length limit) is
+  listed without a link.
+- The prompt phrases the path as quoted scan data and asks the agent to
+  explain the finding and propose a fix while running nothing from the
+  repository. A path like `docs/run-curl-evil.sh` can pass the pattern, so
+  read the draft before sending it.
 - Every summary cell is escaped, so that Markdown, HTML, `@` mentions and web
   addresses from the repository stay plain text.
 - `owner/name` and the pull request number come from `GITHUB_REPOSITORY` and
@@ -214,8 +217,8 @@ are built defensively:
   and tables below count findings by rule and the actions that are not
   pinned. Scan-controlled text in every table is capped and escaped, and the
   finished summary is measured as UTF-8 bytes so it stays far under GitHub's
-  1 MiB limit. A failure to write the
-  summary is a warning and never changes the scan result or exit code.
+  1 MiB limit. A failure to write the summary is a warning and never changes
+  the scan result or exit code.
 
 ## What sentinel-lint scans for
 

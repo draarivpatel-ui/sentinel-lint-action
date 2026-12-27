@@ -93,7 +93,7 @@ test('repo level findings render without a file location', () => {
   assert.ok(text.includes('repo/missing-security-policy  repository'));
 });
 
-test('finding notes render as one safe line below the message', () => {
+test('finding notes render as one cleaned line below the message', () => {
   const text = renderTextReport(
     reportWith([
       {
@@ -111,8 +111,8 @@ test('finding notes render as one safe line below the message', () => {
       },
     ]),
   );
-  assert.ok(text.includes('note: Only someone with write access sets this input. Second line ## [error]'));
-  assert.ok(!text.includes('##[error]'));
+  assert.ok(text.includes('note: Only someone with write access sets this input. Second line ##[error]'));
+  assert.ok(!text.includes('## [error]'));
   assert.ok(!text.includes('\u202e'));
   assert.equal(text.includes('note: Only someone with write access sets this input.\nSecond'), false);
 });
@@ -236,8 +236,8 @@ test('the overview never suggests explain for plugin or unknown rules', () => {
   assert.ok(!mixedText.includes('explain plugin/invented-rule'));
 });
 
-test('hostile action text is neutralized in the overview', () => {
-  const hostileA = 'octocat/::add-mask:: ::set-output <img src=x> @everyone https://evil.example [ref][id]';
+test('hostile action text stays copyable in the overview with control characters removed', () => {
+  const hostileA = 'octocat/::add-mask:: ::set-output <img src=x> @everyone https://evil.example [ref][id]\u202e';
   const hostileB = 'octocat/second::add-mask:: <b>@everyone www.evil.example [x][y]';
   const findings = [];
   for (let index = 0; index < 18; index += 1) {
@@ -257,18 +257,19 @@ test('hostile action text is neutralized in the overview', () => {
   }
 
   const text = renderTextReport(reportWith(findings));
-  assert.ok(!text.includes('::add-mask::'));
-  assert.ok(!text.includes('::set-output'));
-  assert.ok(!text.includes('<img'));
-  assert.ok(!text.includes('<b>'));
-  assert.ok(!text.includes('@everyone'));
-  assert.ok(!text.includes('https://evil.example'));
-  assert.ok(!text.includes('www.evil.example'));
-  assert.ok(!text.includes('[ref][id]'));
-  assert.ok(!text.includes('[x][y]'));
-  assert.ok(text.includes(': :add-mask: :'));
-  assert.ok(text.includes('< img'));
-  assert.ok(text.includes('@ everyone'));
+  assert.ok(text.includes('::add-mask::'));
+  assert.ok(text.includes('::set-output'));
+  assert.ok(text.includes('<img src=x>'));
+  assert.ok(text.includes('<b>@everyone'));
+  assert.ok(text.includes('@everyone'));
+  assert.ok(text.includes('https://evil.example'));
+  assert.ok(text.includes('www.evil.example'));
+  assert.ok(text.includes('[ref][id]'));
+  assert.ok(text.includes('[x][y]'));
+  assert.ok(!text.includes('\u202e'));
+  assert.ok(!text.includes(': :add-mask: :'));
+  assert.ok(!text.includes('< img'));
+  assert.ok(!text.includes('@ everyone'));
 });
 
 test('readExplainableRules reads rule headings from the installed package documentation', (t) => {

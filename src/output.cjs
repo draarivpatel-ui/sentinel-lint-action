@@ -7,7 +7,7 @@
  */
 
 const fs = require('node:fs');
-const { displayLine } = require('./text.cjs');
+const { singleLine } = require('./text.cjs');
 
 /**
  * Escape a value embedded in a workflow command so it cannot smuggle command
@@ -20,19 +20,19 @@ function escapeCommandValue(value) {
 }
 
 function info(message) {
-  process.stdout.write(`${displayLine(message)}\n`);
+  process.stdout.write(`${singleLine(message)}\n`);
 }
 
 function error(message) {
-  process.stdout.write(`::error::${escapeCommandValue(displayLine(message))}\n`);
+  process.stdout.write(`::error::${escapeCommandValue(singleLine(message))}\n`);
 }
 
 function notice(message) {
-  process.stdout.write(`::notice::${escapeCommandValue(displayLine(message))}\n`);
+  process.stdout.write(`::notice::${escapeCommandValue(singleLine(message))}\n`);
 }
 
 function warning(message) {
-  process.stdout.write(`::warning::${escapeCommandValue(displayLine(message))}\n`);
+  process.stdout.write(`::warning::${escapeCommandValue(singleLine(message))}\n`);
 }
 
 /**
