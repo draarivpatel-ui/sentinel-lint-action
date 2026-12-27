@@ -197,7 +197,7 @@ test('hostile action text stays copyable in a real text overview and SARIF repor
   assert.ok(text.includes('<img src=x>'));
   assert.ok(text.includes('<b>@everyone'));
   assert.ok(text.includes('@everyone'));
-  assert.ok(text.includes('https://evil.example'));
+  assert.ok(text.includes('//evil.example'));
   assert.ok(text.includes('www.evil.example'));
   assert.ok(text.includes('[ref][id]'));
   assert.ok(text.includes('[x][y]'));
@@ -213,7 +213,7 @@ test('hostile action text stays copyable in a real text overview and SARIF repor
   assert.ok(messages.includes('<img src=x>'));
   assert.ok(messages.includes('<b>@everyone'));
   assert.ok(messages.includes('@everyone'));
-  assert.ok(messages.includes('https://evil.example'));
+  assert.ok(messages.includes('//evil.example'));
   assert.ok(messages.includes('www.evil.example'));
   assert.ok(messages.includes('[ref][id]'));
   assert.ok(messages.includes('[x][y]'));

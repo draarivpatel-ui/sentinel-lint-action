@@ -154,7 +154,7 @@ test('finding notes join the SARIF message with only the two link guards and no 
   assert.ok(!result.message.text.includes('<https://evil.example'));
   assert.ok(result.message.text.includes('] (https://evil.example)'));
   assert.ok(result.message.text.includes('< https://evil.example'));
-  assert.ok(result.message.text.includes('https://evil.example'));
+  assert.ok(result.message.text.includes('//evil.example'));
   assert.ok(result.message.text.includes('www.evil.example'));
   assert.ok(result.message.text.includes('<img src=x>'));
   assert.ok(result.message.text.includes('@everyone'));

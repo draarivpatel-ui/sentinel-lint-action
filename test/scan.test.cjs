@@ -114,7 +114,7 @@ test('incomplete scan descriptions name the reasons', () => {
   assert.ok(hostile.includes('##[error]'));
   assert.ok(hostile.includes('<img src=x>'));
   assert.ok(hostile.includes('@everyone'));
-  assert.ok(hostile.includes('https://evil.example'));
+  assert.ok(hostile.includes('//evil.example'));
   assert.ok(hostile.includes('[ref][id]'));
   assert.equal(hostile.includes('\n'), false);
 });

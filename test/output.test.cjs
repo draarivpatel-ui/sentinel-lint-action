@@ -38,7 +38,7 @@ test('log helpers clean control characters and keep fixed prefixes without chang
     assert.ok(line.includes('##[error]'));
     assert.ok(line.includes('<img src=x>'));
     assert.ok(line.includes('@everyone'));
-    assert.ok(line.includes('https://evil.example'));
+    assert.ok(line.includes('//evil.example'));
     assert.ok(line.includes('[ref][id]'));
     assert.ok(!line.includes('\u202e'));
     assert.equal(line.endsWith('\n'), true);

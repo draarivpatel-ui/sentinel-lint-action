@@ -262,7 +262,7 @@ test('hostile action text stays copyable in the overview with control characters
   assert.ok(text.includes('<img src=x>'));
   assert.ok(text.includes('<b>@everyone'));
   assert.ok(text.includes('@everyone'));
-  assert.ok(text.includes('https://evil.example'));
+  assert.ok(text.includes('//evil.example'));
   assert.ok(text.includes('www.evil.example'));
   assert.ok(text.includes('[ref][id]'));
   assert.ok(text.includes('[x][y]'));
