@@ -138,7 +138,11 @@ async function run(env) {
       }
       fs.writeFileSync(reportFile, sarifText, 'utf8');
     } else {
-      fs.writeFileSync(reportFile, renderTextReport(scan.report), 'utf8');
+      fs.writeFileSync(
+        reportFile,
+        renderTextReport(scan.report, { repository: env.GITHUB_REPOSITORY }),
+        'utf8',
+      );
     }
 
     writeOutput(env, 'findings-count', String(count));

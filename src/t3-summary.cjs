@@ -1,5 +1,7 @@
 'use strict';
 
+const { countRules, openFindings, worstFirst } = require('./overview.cjs');
+
 /**
  * Opt-in GitHub job summary with "Open in T3 Code" draft links.
  *
@@ -58,20 +60,6 @@ const EVENT_FILE_MAX = 4 * 1024 * 1024;
 
 const T3_CODE_BASE = 'https://app.t3.codes/new?';
 const GITHUB_SERVER = 'https://github.com';
-
-const SEVERITY_ORDER = Object.freeze({ critical: 0, error: 1, warning: 2, info: 3 });
-
-function compareFindings(a, b) {
-  const sev =
-    (SEVERITY_ORDER[a.severity] === undefined ? 4 : SEVERITY_ORDER[a.severity]) -
-    (SEVERITY_ORDER[b.severity] === undefined ? 4 : SEVERITY_ORDER[b.severity]);
-  if (sev !== 0) return sev;
-  const fileA = a.file || '';
-  const fileB = b.file || '';
-  if (fileA !== fileB) return fileA < fileB ? -1 : 1;
-  if ((a.line || 0) !== (b.line || 0)) return (a.line || 0) - (b.line || 0);
-  return String(a.ruleId) < String(b.ruleId) ? -1 : 1;
-}
 
 /**
  * Escape one untrusted value for a GitHub Markdown table cell. Only
@@ -297,6 +285,51 @@ function renderRow(finding, target) {
   return `| ${severity} | ${rule} | ${location} | ${message} | ${note} | ${linkCell} |`;
 }
 
+function targetRepositoryName(target) {
+  if (!target || typeof target !== 'object') return undefined;
+  if (target.kind === 'repo') return target.value;
+  if (target.kind === 'pr') return target.value.split('/').slice(0, 2).join('/');
+  return undefined;
+}
+
+/**
+ * Match the scanner's step summary order. When every finding fits, keep the
+ * scan order, with new findings before ones a baseline knows. When the list
+ * must be cut, the worst findings come first instead.
+ */
+function orderForSummary(findings) {
+  const objects = (Array.isArray(findings) ? findings : []).filter((finding) => finding && typeof finding === 'object');
+  const open = openFindings(objects);
+  const known = objects.filter((finding) => finding.baselineState === 'unchanged');
+  const long = objects.length > MAX_LISTED_FINDINGS;
+  return {
+    long,
+    open,
+    ordered: long ? [...worstFirst(open), ...worstFirst(known)] : [...open, ...known],
+  };
+}
+
+/** Tables below a truncated summary, one line per rule and unpinned action. */
+function renderRuleTables(open, target) {
+  const rules = countRules(open, targetRepositoryName(target));
+  if (rules.length === 0) return [];
+  const lines = ['', '| Severity | Rule | Findings |', '| --- | --- | --- |'];
+  const actionRows = [];
+  for (const rule of rules) {
+    const lower = rule.lower.map((entry) => `, ${entry.count} more as ${escapeSummaryText(entry.severity)}`).join('');
+    lines.push(`| ${escapeSummaryText(rule.severity)} | ${escapeSummaryText(rule.ruleId)} | ${rule.count}${lower} |`);
+    if (rule.actions.length + rule.ownPlaces === 0) continue;
+    for (const action of rule.actions.slice(0, 5)) {
+      actionRows.push(`| ${escapeSummaryText(action.name)} | ${action.places} |`);
+    }
+    const hidden = rule.actions.length - 5;
+    if (hidden > 0) actionRows.push(`| ${hidden} more actions |  |`);
+    if (rule.ownPlaces > 0) actionRows.push(`| actions of this repository itself | ${rule.ownPlaces} |`);
+  }
+  if (actionRows.length > 0) lines.push('', '| Action that is not pinned | Places |', '| --- | --- |', ...actionRows);
+  return lines;
+}
+
 /**
  * Render the job summary Markdown for a scan report. At most
  * MAX_LISTED_FINDINGS rows are listed and the total stays under
@@ -316,16 +349,17 @@ function renderJobSummary(report, target) {
     ? report.incomplete.filter((reason) => reason && typeof reason === 'object')
     : [];
   const complete = incomplete.length === 0 && summary.complete !== false;
-  const sorted = [...findings].sort(compareFindings);
+  const ordering = orderForSummary(findings);
+  const ordered = ordering.ordered;
 
   const lines = [];
   lines.push('## sentinel-lint scan findings');
   lines.push('');
-  if (sorted.length === 0) {
+  if (ordered.length === 0) {
     lines.push(`No findings in ${files} ${files === 1 ? 'file' : 'files'}.`);
   } else {
     lines.push(
-      `${sorted.length} ${sorted.length === 1 ? 'finding' : 'findings'} in ${files} ${files === 1 ? 'file' : 'files'}.`,
+      `${ordered.length} ${ordered.length === 1 ? 'finding' : 'findings'} in ${files} ${files === 1 ? 'file' : 'files'}.`,
     );
   }
   if (!complete) {
@@ -339,12 +373,12 @@ function renderJobSummary(report, target) {
 
   let listed = 0;
   let linksShown = 0;
-  if (sorted.length > 0) {
+  if (ordered.length > 0) {
     lines.push('');
     lines.push('| Severity | Rule | Location | Message | Note | T3 Code |');
     lines.push('| --- | --- | --- | --- | --- | --- |');
     let size = lines.join('\n').length;
-    for (const finding of sorted) {
+    for (const finding of ordered) {
       if (listed >= MAX_LISTED_FINDINGS) break;
       const row = renderRow(finding, target);
       if (size + row.length + 1 > SUMMARY_SOFT_CAP) break;
@@ -353,11 +387,12 @@ function renderJobSummary(report, target) {
       listed += 1;
       if (row.includes('[Open in T3 Code](')) linksShown += 1;
     }
-    const remaining = sorted.length - listed;
+    const remaining = ordered.length - listed;
     if (remaining > 0) {
       lines.push('');
       lines.push(`... and ${remaining} more ${remaining === 1 ? 'finding' : 'findings'} not listed.`);
     }
+    if (ordering.long && ordering.open.length > 0) lines.push(...renderRuleTables(ordering.open, target));
   }
 
   if (linksShown > 0) {

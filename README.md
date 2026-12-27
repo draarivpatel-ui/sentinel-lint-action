@@ -105,7 +105,9 @@ renders the requested report from it in pure zero-dependency Node.js:
   readable report (reportVersion 1).
 - `text` writes `sentinel-lint-report.txt`, a deterministic plain text report
   for build logs and artifacts, including related evidence, incomplete scan
-  reasons and diagnostics.
+  reasons and diagnostics. A long report ends with an overview of the critical
+  and error places to fix first, counts by rule, actions that are not pinned
+  and the next `sentinel-lint explain` command.
 
 ## Finding notes and the severity change in 0.15.0
 
@@ -198,9 +200,12 @@ are built defensively:
 - `owner/name` and the pull request number come from `GITHUB_REPOSITORY` and
   the event file and are checked by pattern; links are left out when they do
   not fit, and on any server other than `github.com`.
-- At most 50 findings are listed, then one line counts the rest, and the
-  summary stays far under GitHub's 1 MiB limit. A failure to write the
-  summary is a warning and never changes the scan result or exit code.
+- At most 50 findings are listed. When every finding fits, the table keeps
+  the scan order. When the list is cut, the most severe findings come first,
+  one line counts the rest, and tables below count findings by rule and the
+  actions that are not pinned. The summary stays far under GitHub's 1 MiB
+  limit. A failure to write the summary is a warning and never changes the
+  scan result or exit code.
 
 ## What sentinel-lint scans for
 

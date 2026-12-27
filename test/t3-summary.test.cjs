@@ -86,7 +86,8 @@ function tableRows(summary) {
       (line) =>
         line.startsWith('| ') &&
         !line.startsWith('| ---') &&
-        line !== '| Severity | Rule | Location | Message | Note | T3 Code |',
+        line !== '| Severity | Rule | Location | Message | Note | T3 Code |' &&
+        unescapedCount(line, '|') === 7,
     );
 }
 
@@ -360,12 +361,12 @@ test('renderJobSummary escapes hostile messages, names and evidence', () => {
 
 test('renderJobSummary shows notes as escaped plain text and keeps them out of prompts', () => {
   const hostileNote =
-    'HOSTILE_NOTE_SECRET [here](https://evil.example) | @everyone <img src=x> `code` www.evil.example';
+    'HOSTILENOTESECRET [here](https://evil.example) | @everyone <img src=x> `code` www.evil.example';
   const summary = renderJobSummary(reportWith([finding({ note: hostileNote })]), REPO_TARGET);
   const rows = tableRows(summary);
   assert.equal(rows.length, 1);
   assert.equal(unescapedCount(rows[0], '|'), 7);
-  assert.ok(rows[0].includes('HOSTILE_NOTE_SECRET'));
+  assert.ok(rows[0].includes('HOSTILENOTESECRET'));
   assert.ok(rows[0].includes('&#91;here&#93;'));
   assert.ok(rows[0].includes('&#64;&#8203;everyone'));
   assert.ok(rows[0].includes('www&#46;evil&#46;example'));
@@ -376,7 +377,21 @@ test('renderJobSummary shows notes as escaped plain text and keeps them out of p
 
   const prompts = [...rows[0].matchAll(/prompt=([^&)]+)/g)].map((match) => decodeURIComponent(match[1]));
   assert.equal(prompts.length, 1);
-  assert.ok(!prompts[0].includes('HOSTILE_NOTE_SECRET'), 'a note must not enter a T3 draft prompt');
+  assert.ok(!prompts[0].includes('HOSTILENOTESECRET'), 'a note must not enter a T3 draft prompt');
+});
+
+test('renderJobSummary keeps scan order when every finding fits', () => {
+  const summary = renderJobSummary(
+    reportWith([
+      finding({ ruleId: 'repo/z-warning', severity: 'warning', file: 'a.mjs', line: 1 }),
+      finding({ ruleId: 'repo/a-error', severity: 'error', file: 'b.mjs', line: 1 }),
+    ]),
+    REPO_TARGET,
+  );
+  const rows = tableRows(summary);
+  assert.equal(rows.length, 2);
+  assert.ok(rows[0].startsWith('| warning | repo/z-warning |'), 'short summaries must not severity-sort ahead of scan order');
+  assert.ok(rows[1].startsWith('| error | repo/a-error |'));
 });
 
 test('renderJobSummary caps the listing at 50 findings and counts the rest', () => {
@@ -388,6 +403,39 @@ test('renderJobSummary caps the listing at 50 findings and counts the rest', () 
   const rows = tableRows(summary);
   assert.equal(rows.length, MAX_LISTED_FINDINGS);
   assert.ok(summary.includes('and 10 more findings not listed'));
+});
+
+test('a truncated summary puts severe findings first and adds rule and action counts', () => {
+  const findings = [];
+  for (let index = 0; index < 49; index += 1) {
+    findings.push(finding({ ruleId: 'repo/info-rule', severity: 'info', file: `file-${index}.mjs`, line: index + 1 }));
+  }
+  for (const spec of ['octocat/tool-a@v1', 'octocat/tool-b@v2', 'octocat/hello-world/tools/x@main']) {
+    findings.push(
+      finding({
+        ruleId: 'actions/unpinned-action',
+        severity: 'critical',
+        file: '.github/workflows/ci.yml',
+        line: findings.length + 1,
+        message: `Third-party action "${spec}" uses ref "main" but is not commit-pinned in the workflow or lockfile; pin it to a full 40 character commit SHA.`,
+      }),
+    );
+  }
+
+  const summary = renderJobSummary(reportWith(findings), REPO_TARGET);
+  const rows = tableRows(summary);
+  assert.equal(rows.length, MAX_LISTED_FINDINGS);
+  assert.ok(rows[0].startsWith('| critical | actions/unpinned-action |'), 'the worst finding must be first when the list is cut');
+  assert.ok(rows[1].startsWith('| critical | actions/unpinned-action |'));
+  assert.ok(rows[2].startsWith('| critical | actions/unpinned-action |'));
+  assert.ok(summary.includes('and 2 more findings not listed'));
+  assert.ok(summary.includes('| Severity | Rule | Findings |'));
+  assert.ok(summary.includes('| critical | actions/unpinned-action | 3 |'));
+  assert.ok(summary.includes('| info | repo/info-rule | 49 |'));
+  assert.ok(summary.includes('| Action that is not pinned | Places |'));
+  assert.ok(summary.includes('octocat/tool-a'));
+  assert.ok(summary.includes('octocat/tool-b'));
+  assert.ok(summary.includes('| actions of this repository itself | 1 |'));
 });
 
 test('renderJobSummary stays far under the GitHub summary size limit', () => {

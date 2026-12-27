@@ -67,6 +67,7 @@ test('findings render with severity, rule, location, message and fix', () => {
   assert.ok(text.includes('fix: use execFile'));
   assert.ok(text.includes('related [source]: evil.mjs:1:8  user input enters here'));
   assert.ok(text.includes('1 error'));
+  assert.ok(!text.includes('Findings by rule:'), 'short reports do not need the long-report overview');
 });
 
 test('repo level findings render without a file location', () => {
@@ -111,6 +112,63 @@ test('finding notes render as one safe line below the message', () => {
   assert.ok(!text.includes('##[error]'));
   assert.ok(!text.includes('\u202e'));
   assert.equal(text.includes('note: Only someone with write access sets this input.\nSecond'), false);
+});
+
+test('long reports end with urgent places, rule counts, unpinned actions and a next command', () => {
+  const findings = [];
+  for (const line of [1, 2]) {
+    findings.push({
+      ruleId: 'repo/z-urgent',
+      severity: 'critical',
+      category: 'repo',
+      cwe: null,
+      file: 'z.mjs',
+      line,
+      column: 1,
+      message: 'critical problem',
+      fix: null,
+      docsUrl: null,
+    });
+  }
+  for (let index = 0; index < 14; index += 1) {
+    findings.push({
+      ruleId: 'repo/generic-warning',
+      severity: 'warning',
+      category: 'repo',
+      cwe: null,
+      file: `w${index}.mjs`,
+      line: 1,
+      column: 1,
+      message: 'warning problem',
+      fix: null,
+      docsUrl: null,
+    });
+  }
+  for (const spec of ['octocat/tool-a@v1', 'octocat/tool-b@v2', 'octocat/hello-world/tools/x@main']) {
+    findings.push({
+      ruleId: 'actions/unpinned-action',
+      severity: 'warning',
+      category: 'actions',
+      cwe: null,
+      file: '.github/workflows/ci.yml',
+      line: findings.length + 1,
+      column: 1,
+      message: `Third-party action "${spec}" uses ref "main" but is not commit-pinned in the workflow or lockfile; pin it to a full 40 character commit SHA.`,
+      fix: null,
+      docsUrl: null,
+    });
+  }
+
+  const text = renderTextReport(reportWith(findings), { repository: 'octocat/hello-world' });
+  assert.ok(text.includes('Fix these first:'));
+  assert.match(text, /CRITICAL\s+z\.mjs:1:1\s+repo\/z-urgent, 1 more in this file/);
+  assert.ok(text.includes('Findings by rule:'));
+  assert.match(text, /CRITICAL\s+2\s+repo\/z-urgent/);
+  assert.match(text, /WARNING\s+3\s+actions\/unpinned-action, by action:/);
+  assert.ok(text.includes('octocat/tool-a@v1'));
+  assert.ok(text.includes('octocat/tool-b@v2'));
+  assert.ok(text.includes('1 place with actions of this repository itself'));
+  assert.ok(text.trimEnd().endsWith('sentinel-lint explain repo/z-urgent'), 'the overview must end the report with a next command');
 });
 
 test('incomplete reasons and diagnostics render without duplicating the incomplete reason', () => {

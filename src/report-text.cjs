@@ -8,6 +8,7 @@
  * readable report, suitable for build logs and artifacts.
  */
 
+const { needsOverview, openFindings, renderOverviewLines } = require('./overview.cjs');
 const { singleLine } = require('./text.cjs');
 
 const SEVERITY_ORDER = Object.freeze({ critical: 0, error: 1, warning: 2, info: 3 });
@@ -34,9 +35,11 @@ function diagnosticKey(entry) {
 /**
  * Render the report as plain text with a trailing newline.
  * @param {object} report parsed sentinel-lint JSON report
+ * @param {object} [options]
+ * @param {string} [options.repository] owner/name used only to group first-party unpinned actions
  * @returns {string}
  */
-function renderTextReport(report) {
+function renderTextReport(report, options = {}) {
   const version = report.tool && report.tool.version ? report.tool.version : 'unknown';
   const summary = report.summary || {};
   const count = typeof summary.findings === 'number' ? summary.findings : report.findings.length;
@@ -106,6 +109,10 @@ function renderTextReport(report) {
   if (findings.length === 0) {
     lines.push('no findings');
     lines.push('');
+  }
+
+  if (needsOverview(report)) {
+    lines.push(...renderOverviewLines(openFindings(report.findings), { repository: options.repository }));
   }
 
   return `${lines.join('\n').replace(/\n{3,}/g, '\n\n')}\n`;
