@@ -21,6 +21,7 @@ const SKIP = process.env.SENTINEL_ACTION_SKIP_NETWORK === '1';
 const VULNERABLE_FIXTURE = path.join(__dirname, 'fixtures', 'vulnerable');
 const INCOMPLETE_FIXTURE = path.join(__dirname, 'fixtures', 'incomplete');
 const RELATED_FIXTURE = path.join(__dirname, 'fixtures', 'related');
+const PROJECT_INPUT_FIXTURE = path.join(__dirname, 'fixtures', 'project-input');
 
 function makeWorkspace(fixture = VULNERABLE_FIXTURE) {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-workspace-'));
@@ -130,6 +131,63 @@ test('full action run with format text writes a readable report', { skip: SKIP }
   const text = fs.readFileSync(outputs.get('report-file'), 'utf8');
   assert.ok(text.includes('scan report'));
   assert.ok(/finding|findings/.test(text));
+});
+
+test('project-only inputs are warnings with notes and severity error stays green', { skip: SKIP }, async (t) => {
+  const workspace = makeWorkspace(PROJECT_INPUT_FIXTURE);
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const summaryFile = path.join(workspace, 'github-summary.md');
+  const { env, outputFile } = makeEnv(workspace, {
+    INPUT_FORMAT: 'sarif',
+    INPUT_SEVERITY: 'error',
+    'INPUT_FAIL-ON-FINDINGS': 'true',
+    'INPUT_T3-CODE-LINKS': 'true',
+    GITHUB_STEP_SUMMARY: summaryFile,
+    GITHUB_REPOSITORY: 'octocat/hello-world',
+    GITHUB_EVENT_NAME: 'push',
+  });
+
+  const code = await run(env);
+  assert.equal(code, 0, 'the warning of sentinel-lint 0.15.0 is below the error threshold');
+
+  const outputs = readOutputs(outputFile);
+  const sarif = JSON.parse(fs.readFileSync(outputs.get('sarif-file'), 'utf8'));
+  const direct = sarif.runs[0].results.find((entry) => entry.ruleId === 'actions/script-injection');
+  assert.ok(direct, 'the fixture must produce actions/script-injection');
+  assert.equal(direct.level, 'warning');
+  assert.equal(direct.properties.severity, 'warning');
+  assert.match(direct.message.text, /write access/);
+
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  assert.ok(summary.includes('| Severity | Rule | Location | Message | Note | T3 Code |'));
+  assert.ok(summary.includes('write access'), 'the T3 job summary must show the note');
+  const prompts = [...summary.matchAll(/prompt=([^&)]+)/g)].map((match) => decodeURIComponent(match[1]));
+  assert.ok(prompts.length >= 1);
+  for (const prompt of prompts) assert.ok(!prompt.includes('write access'), 'a note must not enter a T3 draft prompt');
+});
+
+test('a configured rule severity keeps project-only inputs at the old threshold', { skip: SKIP }, async (t) => {
+  const workspace = makeWorkspace(PROJECT_INPUT_FIXTURE);
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  fs.writeFileSync(
+    path.join(workspace, 'target', '.sentinelrc.json'),
+    `${JSON.stringify({ rules: { 'actions/script-injection': 'critical' } }, null, 2)}\n`,
+    'utf8',
+  );
+  const { env, outputFile } = makeEnv(workspace, {
+    INPUT_FORMAT: 'json',
+    INPUT_SEVERITY: 'error',
+    'INPUT_FAIL-ON-FINDINGS': 'true',
+  });
+
+  const code = await run(env);
+  assert.equal(code, 1, 'the configured critical severity must reach the error threshold');
+
+  const report = JSON.parse(fs.readFileSync(readOutputs(outputFile).get('report-file'), 'utf8'));
+  const direct = report.findings.find((entry) => entry.ruleId === 'actions/script-injection');
+  assert.ok(direct);
+  assert.equal(direct.severity, 'critical');
+  assert.match(direct.note, /write access/);
 });
 
 test('an incomplete scan writes SARIF, outputs scan-complete false and fails with findings visible', { skip: SKIP }, async (t) => {
@@ -260,6 +318,9 @@ test('converted SARIF matches the native scanner SARIF in result count and rule 
   const nativeLevels = native.runs[0].results.map((r) => r.level).sort();
   const convertedLevels = converted.runs[0].results.map((r) => r.level).sort();
   assert.deepEqual(convertedLevels, nativeLevels);
+  const nativeMessages = native.runs[0].results.map((r) => r.message.text).sort();
+  const convertedMessages = converted.runs[0].results.map((r) => r.message.text).sort();
+  assert.deepEqual(convertedMessages, nativeMessages, 'converted SARIF must carry notes and link hygiene exactly like the native reporter');
   assert.equal(
     converted.runs[0].invocations[0].executionSuccessful,
     native.runs[0].invocations[0].executionSuccessful,
@@ -303,7 +364,7 @@ test('t3-code-links true writes a job summary with Open in T3 Code repo links', 
   assert.equal(code, 0);
 
   const summary = fs.readFileSync(summaryFile, 'utf8');
-  assert.ok(summary.includes('| Severity | Rule | Location | Message | T3 Code |'));
+  assert.ok(summary.includes('| Severity | Rule | Location | Message | Note | T3 Code |'));
   assert.ok(summary.includes('[Open in T3 Code](https://app.t3.codes/new?prompt='));
   assert.ok(summary.includes('&repo=octocat/hello-world)'));
 

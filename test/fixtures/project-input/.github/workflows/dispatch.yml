@@ -1,0 +1,12 @@
+name: project input proof
+on:
+  workflow_dispatch:
+    inputs:
+      text:
+        type: string
+permissions: {}
+jobs:
+  echo:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ inputs.text }}"

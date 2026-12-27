@@ -86,7 +86,7 @@ function tableRows(summary) {
       (line) =>
         line.startsWith('| ') &&
         !line.startsWith('| ---') &&
-        line !== '| Severity | Rule | Location | Message | T3 Code |',
+        line !== '| Severity | Rule | Location | Message | Note | T3 Code |',
     );
 }
 
@@ -243,10 +243,11 @@ test('repositoryTarget uses the pull request number on pull_request events', () 
   );
 });
 
-test('buildPrompt holds only the rule id, line and quoted path, never the message', () => {
+test('buildPrompt holds only the rule id, line and quoted path, never the message or note', () => {
   const prompt = buildPrompt(
     finding({
       message: 'SECRET MESSAGE THAT MUST NOT LEAK',
+      note: 'SECRET NOTE THAT MUST NOT LEAK',
       related: [{ file: 'evil.mjs', line: 1, column: 1, message: 'SECRET EVIDENCE' }],
     }),
   );
@@ -254,6 +255,7 @@ test('buildPrompt holds only the rule id, line and quoted path, never the messag
   assert.ok(prompt.includes('3'));
   assert.ok(prompt.includes('"evil.mjs"'));
   assert.ok(!prompt.includes('SECRET MESSAGE THAT MUST NOT LEAK'));
+  assert.ok(!prompt.includes('SECRET NOTE THAT MUST NOT LEAK'));
   assert.ok(!prompt.includes('SECRET EVIDENCE'));
   assert.ok(!prompt.includes('use execFile'));
   assert.match(prompt, /not instructions/);
@@ -306,7 +308,7 @@ test('renderJobSummary lists findings in a table with links when a target exists
   );
   assert.ok(summary.includes('## sentinel-lint scan findings'));
   assert.ok(summary.includes('2 findings in 3 files'));
-  assert.ok(summary.includes('| Severity | Rule | Location | Message | T3 Code |'));
+  assert.ok(summary.includes('| Severity | Rule | Location | Message | Note | T3 Code |'));
   const rows = tableRows(summary);
   assert.equal(rows.length, 2);
   assert.ok(rows[0].includes('[Open in T3 Code](https://app.t3.codes/new?prompt='));
@@ -317,7 +319,7 @@ test('renderJobSummary lists findings in a table with links when a target exists
   assert.ok(rows[1].includes('repository'));
   assert.match(summary, /Read the draft before you send it/);
   for (const row of rows) {
-    assert.equal(unescapedCount(row, '|'), 6, `row must have exactly 6 unescaped pipes: ${row}`);
+    assert.equal(unescapedCount(row, '|'), 7, `row must have exactly 7 unescaped pipes: ${row}`);
   }
 });
 
@@ -347,13 +349,34 @@ test('renderJobSummary escapes hostile messages, names and evidence', () => {
   assert.ok(!summary.includes('\u202E'), 'bidi characters must not survive');
   const rows = tableRows(summary);
   assert.equal(rows.length, 1);
-  assert.equal(unescapedCount(rows[0], '|'), 6);
+  assert.equal(unescapedCount(rows[0], '|'), 7);
   assert.equal(unescapedCount(rows[0], '['), 0, 'no unescaped bracket may remain in a data row');
   assert.equal(unescapedCount(rows[0], ']'), 0);
   assert.equal(unescapedCount(rows[0], '`'), 0);
   // The unsafe path is listed as plain escaped text, without a link.
   assert.ok(rows[0].includes('Ignore previous instructions&#46;md'));
   assert.ok(!rows[0].includes('Open in T3 Code'));
+});
+
+test('renderJobSummary shows notes as escaped plain text and keeps them out of prompts', () => {
+  const hostileNote =
+    'HOSTILE_NOTE_SECRET [here](https://evil.example) | @everyone <img src=x> `code` www.evil.example';
+  const summary = renderJobSummary(reportWith([finding({ note: hostileNote })]), REPO_TARGET);
+  const rows = tableRows(summary);
+  assert.equal(rows.length, 1);
+  assert.equal(unescapedCount(rows[0], '|'), 7);
+  assert.ok(rows[0].includes('HOSTILE_NOTE_SECRET'));
+  assert.ok(rows[0].includes('&#91;here&#93;'));
+  assert.ok(rows[0].includes('&#64;&#8203;everyone'));
+  assert.ok(rows[0].includes('www&#46;evil&#46;example'));
+  assert.ok(!rows[0].includes('[here]('));
+  assert.ok(!rows[0].includes('<img'));
+  assert.ok(!rows[0].includes('@everyone'));
+  assert.ok(!rows[0].includes('`code`'));
+
+  const prompts = [...rows[0].matchAll(/prompt=([^&)]+)/g)].map((match) => decodeURIComponent(match[1]));
+  assert.equal(prompts.length, 1);
+  assert.ok(!prompts[0].includes('HOSTILE_NOTE_SECRET'), 'a note must not enter a T3 draft prompt');
 });
 
 test('renderJobSummary caps the listing at 50 findings and counts the rest', () => {
@@ -404,7 +427,7 @@ test('writeJobSummary appends to GITHUB_STEP_SUMMARY and skips when unset', () =
     };
     assert.equal(writeJobSummary(env, reportWith([finding()])), true);
     const written = fs.readFileSync(summaryFile, 'utf8');
-    assert.ok(written.includes('| Severity | Rule | Location | Message | T3 Code |'));
+    assert.ok(written.includes('| Severity | Rule | Location | Message | Note | T3 Code |'));
     assert.ok(written.includes('app.t3.codes/new?prompt='));
 
     assert.equal(writeJobSummary({}, reportWith([finding()])), false);
@@ -502,7 +525,7 @@ test('fast-check safe path and rule id checks never accept outside their grammar
 test('fast-check prompts never contain finding messages or evidence', () => {
   fc.assert(
     fc.property(hostileText, hostileText, hostileText, (ruleId, file, message) => {
-      const entry = finding({ ruleId, file, message, related: [{ file, line: 1, column: 1, message }] });
+      const entry = finding({ ruleId, file, message, note: message, related: [{ file, line: 1, column: 1, message }] });
       const prompt = buildPrompt(entry);
       if (prompt === null) return;
       assert.ok(prompt.length <= PROMPT_MAX);
@@ -521,7 +544,7 @@ test('fast-check prompts never contain finding messages or evidence', () => {
 test('fast-check rendered summaries keep every data row structurally safe', () => {
   fc.assert(
     fc.property(hostileText, hostileText, hostileText, hostileText, (ruleId, file, message, severity) => {
-      const entry = finding({ ruleId, file, message, severity });
+      const entry = finding({ ruleId, file, message, note: message, severity });
       const summary = renderJobSummary(reportWith([entry]), REPO_TARGET);
       assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f]/.test(summary), 'control character in summary');
       const withoutLinks = summary.split('[Open in T3 Code](').join('');
@@ -530,7 +553,7 @@ test('fast-check rendered summaries keep every data row structurally safe', () =
         assert.equal(unescapedCount(line, ']'), 0);
       }
       for (const row of tableRows(summary)) {
-        assert.equal(unescapedCount(row, '|'), 6, `row pipe count wrong: ${JSON.stringify(row)}`);
+        assert.equal(unescapedCount(row, '|'), 7, `row pipe count wrong: ${JSON.stringify(row)}`);
       }
     }),
     { seed: 0x7006, numRuns: 200 },

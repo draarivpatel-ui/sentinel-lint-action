@@ -8,6 +8,8 @@
  * readable report, suitable for build logs and artifacts.
  */
 
+const { singleLine } = require('./text.cjs');
+
 const SEVERITY_ORDER = Object.freeze({ critical: 0, error: 1, warning: 2, info: 3 });
 
 function compareFindings(a, b) {
@@ -65,21 +67,24 @@ function renderTextReport(report) {
       lines.push('incomplete scan: at least one part could not be checked, but the report did not name a reason');
     } else {
       lines.push(`incomplete scan: ${incomplete.length} ${incomplete.length === 1 ? 'part' : 'parts'} could not be checked`);
-      for (const reason of incomplete) lines.push(`  ${reason.code}: ${reason.message}`);
+      for (const reason of incomplete) lines.push(`  ${singleLine(reason.code)}: ${singleLine(reason.message)}`);
     }
     lines.push('');
   }
 
   const findings = [...report.findings].sort(compareFindings);
   for (const finding of findings) {
-    lines.push(`${finding.severity}  ${finding.ruleId}  ${locationFor(finding)}`);
-    lines.push(`  ${finding.message}`);
-    if (finding.fix) lines.push(`  fix: ${finding.fix}`);
+    lines.push(`${singleLine(finding.severity)}  ${singleLine(finding.ruleId)}  ${singleLine(locationFor(finding))}`);
+    lines.push(`  ${singleLine(finding.message)}`);
+    if (typeof finding.note === 'string' && finding.note.length > 0) lines.push(`  note: ${singleLine(finding.note)}`);
+    if (finding.fix) lines.push(`  fix: ${singleLine(finding.fix)}`);
     if (Array.isArray(finding.related)) {
       for (const entry of finding.related) {
         if (!entry || typeof entry !== 'object') continue;
-        const kind = entry.kind ? ` [${entry.kind}]` : '';
-        lines.push(`  related${kind}: ${locationFor(entry)}${entry.message ? `  ${entry.message}` : ''}`);
+        const kind = entry.kind ? ` [${singleLine(entry.kind)}]` : '';
+        lines.push(
+          `  related${kind}: ${singleLine(locationFor(entry))}${entry.message ? `  ${singleLine(entry.message)}` : ''}`,
+        );
       }
     }
     lines.push('');
@@ -92,8 +97,8 @@ function renderTextReport(report) {
   if (diagnostics.length > 0) {
     lines.push(`diagnostics: ${diagnostics.length}`);
     for (const diagnostic of diagnostics) {
-      const rule = diagnostic.ruleId ? ` (${diagnostic.ruleId})` : '';
-      lines.push(`  ${diagnostic.code}${rule}: ${diagnostic.message}`);
+      const rule = diagnostic.ruleId ? ` (${singleLine(diagnostic.ruleId)})` : '';
+      lines.push(`  ${singleLine(diagnostic.code)}${rule}: ${singleLine(diagnostic.message)}`);
     }
     lines.push('');
   }

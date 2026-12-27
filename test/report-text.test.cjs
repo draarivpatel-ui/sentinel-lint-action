@@ -89,6 +89,30 @@ test('repo level findings render without a file location', () => {
   assert.ok(text.includes('repo/missing-security-policy  repository'));
 });
 
+test('finding notes render as one safe line below the message', () => {
+  const text = renderTextReport(
+    reportWith([
+      {
+        ruleId: 'actions/script-injection',
+        severity: 'warning',
+        category: 'actions',
+        cwe: 'CWE-94',
+        file: '.github/workflows/ci.yml',
+        line: 8,
+        column: 15,
+        message: 'input reaches a shell',
+        note: 'Only someone with write access sets this input.\nSecond line ##[error] \u202e',
+        fix: null,
+        docsUrl: null,
+      },
+    ]),
+  );
+  assert.ok(text.includes('note: Only someone with write access sets this input. Second line ## [error]'));
+  assert.ok(!text.includes('##[error]'));
+  assert.ok(!text.includes('\u202e'));
+  assert.equal(text.includes('note: Only someone with write access sets this input.\nSecond'), false);
+});
+
 test('incomplete reasons and diagnostics render without duplicating the incomplete reason', () => {
   const report = reportWith([]);
   const reason = { code: 'file-limit', message: 'stopped after 1 files; 2 files were not read' };

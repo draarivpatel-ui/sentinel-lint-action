@@ -107,6 +107,44 @@ renders the requested report from it in pure zero-dependency Node.js:
   for build logs and artifacts, including related evidence, incomplete scan
   reasons and diagnostics.
 
+## Finding notes and the severity change in 0.15.0
+
+A finding can now carry a `note` that explains how the scanner judged its
+context. The note is still data from the scan and can name files of the
+scanned repository, so every rendered form treats it like the message:
+
+- The plain text report prints it as `note: ...` below the finding.
+- The SARIF conversion appends it to the result message, matching the
+  scanner's own SARIF. After `github/codeql-action/upload-sarif`, that is the
+  text code scanning uses in its pull request review annotations.
+- The T3 Code job summary shows it in a `Note` column, escaped like the
+  message so it cannot become Markdown, a link or a mention. T3 draft prompts
+  still contain only the rule id, line and file path, never the message,
+  note, evidence or file content.
+
+sentinel-lint 0.15.0 lowers findings of `actions/script-injection`,
+`actions/env-file-injection` and `actions/expression-dataflow` to `warning`
+when only the project itself can set the input and everything else in the
+script is known. The scanner's own action calls the error threshold
+`fail-on: high`; this action spells the same gate as `severity: error` with
+`fail-on-findings: 'true'`. Those steps can now pass where they failed
+before. To keep the old severity for direct shell interpolation, put this in
+`.sentinelrc.json` at the scan root:
+
+```json
+{
+  "rules": {
+    "actions/script-injection": "critical"
+  }
+}
+```
+
+Add `"actions/env-file-injection": "critical"` or
+`"actions/expression-dataflow": "error"` when those rules need their old
+severity too. Versions 0.14.0 to 0.15.0 also add Terraform and Python rules
+and follow untrusted text further through shell scripts, PowerShell and cmd,
+so updating can make a green check fail with new findings.
+
 ## Incomplete scans
 
 Since scanner version 0.5.1, a scan that could not check every file or rule
@@ -133,7 +171,7 @@ whose rule id and file path pass strict safety patterns gets an
 A rendered row looks like this:
 
 ```markdown
-| error | repo/child-process-injection | evil.mjs:3:10 | User input reaches a shell here. | [Open in T3 Code](https://app.t3.codes/new?prompt=Explain%20the%20sentinel-lint...&repo=owner/name) |
+| warning | actions/script-injection | .github/workflows/ci.yml:8:15 | Untrusted input reaches a shell here. | Only someone with write access sets this input. | [Open in T3 Code](https://app.t3.codes/new?prompt=Explain%20the%20sentinel-lint...&repo=owner/name) |
 ```
 
 On a `pull_request` event the link targets the pull request instead:
@@ -147,8 +185,8 @@ The scanned repository can be hostile (a fork's pull request), so the links
 are built defensively:
 
 - The prompt holds only the rule id, the line number and the file path, each
-  checked against a strict pattern. The finding's message, evidence and file
-  content never enter a prompt. A finding whose path does not match the safe
+  checked against a strict pattern. The finding's message, note, evidence and
+  file content never enter a prompt. A finding whose path does not match the safe
   pattern (letters, digits and `. _ - /` only, with a length limit) is listed
   without a link.
 - The prompt phrases the path as quoted scan data and asks the agent to

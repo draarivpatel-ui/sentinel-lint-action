@@ -10,7 +10,7 @@
  *
  * - A link prompt holds only the rule id (strict pattern), the line number
  *   and the file path, and the path only when it matches a strict safe
- *   pattern. The finding's message, evidence and file content never enter a
+ *   pattern. The finding's message, note, evidence and file content never enter a
  *   prompt. A finding whose path does not match is listed without a link.
  * - The prompt phrases the path as quoted data and tells the agent to
  *   explain and propose a fix while running nothing from the repository.
@@ -48,6 +48,7 @@ const MAX_LISTED_FINDINGS = 50;
 /** The rendered summary stays far under GitHub's 1 MiB job summary limit. */
 const SUMMARY_SOFT_CAP = 250000;
 const MESSAGE_DISPLAY_MAX = 200;
+const NOTE_DISPLAY_MAX = 200;
 const LOCATION_DISPLAY_MAX = 160;
 const RULE_DISPLAY_MAX = 128;
 const SEVERITY_DISPLAY_MAX = 32;
@@ -201,7 +202,8 @@ function repositoryTarget(env, event) {
  * Build the draft prompt for one finding. It holds only the rule id, the
  * line number and the file path, each pattern checked, and phrases them as
  * quoted scan data with an explicit instruction to run nothing from the
- * repository. Returns null when the rule id or path is not safe.
+ * repository. Messages, notes and evidence stay out. Returns null when the
+ * rule id or path is not safe.
  * @param {object} finding
  * @returns {string | null}
  */
@@ -287,9 +289,12 @@ function renderRow(finding, target) {
   const message = escapeSummaryText(
     truncateText(typeof finding.message === 'string' ? finding.message : '', MESSAGE_DISPLAY_MAX),
   );
+  const note = escapeSummaryText(
+    truncateText(typeof finding.note === 'string' ? finding.note : '', NOTE_DISPLAY_MAX),
+  );
   const link = buildFindingLink(finding, target);
   const linkCell = link === null ? '' : `[Open in T3 Code](${link})`;
-  return `| ${severity} | ${rule} | ${location} | ${message} | ${linkCell} |`;
+  return `| ${severity} | ${rule} | ${location} | ${message} | ${note} | ${linkCell} |`;
 }
 
 /**
@@ -336,8 +341,8 @@ function renderJobSummary(report, target) {
   let linksShown = 0;
   if (sorted.length > 0) {
     lines.push('');
-    lines.push('| Severity | Rule | Location | Message | T3 Code |');
-    lines.push('| --- | --- | --- | --- | --- |');
+    lines.push('| Severity | Rule | Location | Message | Note | T3 Code |');
+    lines.push('| --- | --- | --- | --- | --- | --- |');
     let size = lines.join('\n').length;
     for (const finding of sorted) {
       if (listed >= MAX_LISTED_FINDINGS) break;
