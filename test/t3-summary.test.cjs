@@ -54,7 +54,7 @@ function finding(overrides = {}) {
 
 function reportWith(findings, overrides = {}) {
   return {
-    tool: { name: 'sentinel-lint', version: '0.13.0' },
+    tool: { name: 'sentinel-lint', version: '0.15.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 3,
@@ -581,7 +581,7 @@ function makeMainEnv(workspace, overrides = {}) {
   return {
     GITHUB_WORKSPACE: workspace,
     GITHUB_OUTPUT: path.join(workspace, 'github-output.txt'),
-    INPUT_VERSION: '0.13.0',
+    INPUT_VERSION: '0.15.0',
     INPUT_PATH: 'target',
     INPUT_SEVERITY: 'critical',
     INPUT_FORMAT: 'sarif',
