@@ -106,8 +106,10 @@ renders the requested report from it in pure zero-dependency Node.js:
 - `text` writes `sentinel-lint-report.txt`, a deterministic plain text report
   for build logs and artifacts, including related evidence, incomplete scan
   reasons and diagnostics. A long report ends with an overview of the critical
-  and error places to fix first, counts by rule, actions that are not pinned
-  and the next `sentinel-lint explain` command.
+  and error places to fix first, counts by rule and actions that are not
+  pinned. When the chosen scanner version has `explain` and the rule is in
+  the installed rule reference, it ends with the matching
+  `npx sentinel-lint@<version> explain <rule>` command.
 
 ## Finding notes and the severity change in 0.15.0
 
@@ -116,13 +118,15 @@ context. The note is still data from the scan and can name files of the
 scanned repository, so every rendered form treats it like the message:
 
 - The plain text report prints it as `note: ...` below the finding.
-- The SARIF conversion appends it to the result message, matching the
-  scanner's own SARIF. After `github/codeql-action/upload-sarif`, that is the
-  text code scanning uses in its pull request review annotations.
+- The SARIF conversion appends it to the result message, as the scanner's
+  own SARIF does, and then applies the action's display hygiene so Markdown,
+  HTML, mentions and web addresses stay plain text. After
+  `github/codeql-action/upload-sarif`, that is the text code scanning uses in
+  its pull request review annotations.
 - The T3 Code job summary shows it in a `Note` column, escaped like the
   message so it cannot become Markdown, a link or a mention. T3 draft prompts
-  still contain only the rule id, line and file path, never the message,
-  note, evidence or file content.
+  still contain only the rule id and line number, never the file path,
+  message, note, evidence or file content.
 
 sentinel-lint 0.15.0 lowers findings of `actions/script-injection`,
 `actions/env-file-injection` and `actions/expression-dataflow` to `warning`
@@ -130,7 +134,11 @@ when only the project itself can set the input and everything else in the
 script is known. The scanner's own action calls the error threshold
 `fail-on: high`; this action spells the same gate as `severity: error` with
 `fail-on-findings: 'true'`. Those steps can now pass where they failed
-before. To keep the old severity for direct shell interpolation, put this in
+before. Inputs that can only be true, false or a number are no longer
+reported by these injection rules. A last stage `FROM scratch` image that
+only takes files is now `info` for `container/missing-non-root-user`. Either
+change can turn a step with the default `severity: warning` from red to
+green. To keep the old severity for direct shell interpolation, put this in
 `.sentinelrc.json` at the scan root:
 
 ```json
@@ -145,7 +153,10 @@ Add `"actions/env-file-injection": "critical"` or
 `"actions/expression-dataflow": "error"` when those rules need their old
 severity too. Versions 0.14.0 to 0.15.0 also add Terraform and Python rules
 and follow untrusted text further through shell scripts, PowerShell and cmd,
-so updating can make a green check fail with new findings.
+so updating can make a green check fail with new findings. The complete
+[scanner changelog](https://github.com/draarivpatel-ui/sentinel-lint/blob/main/CHANGELOG.md)
+lists many more data-flow additions and false-alarm fixes that can move a
+step in either direction.
 
 ## Incomplete scans
 
@@ -161,7 +172,7 @@ report and the `scan-complete` output still show that the scan was incomplete.
 
 Set `t3-code-links: 'true'` to append a GitHub job summary
 (`GITHUB_STEP_SUMMARY`) that lists the findings in a table. Each finding
-whose rule id and file path pass strict safety patterns gets an
+whose rule id passes a strict safety pattern gets an
 "Open in T3 Code" link:
 
 ```yaml
@@ -186,26 +197,25 @@ mode, branch or worktree.
 The scanned repository can be hostile (a fork's pull request), so the links
 are built defensively:
 
-- The prompt holds only the rule id, the line number and the file path, each
-  checked against a strict pattern. The finding's message, note, evidence and
-  file content never enter a prompt. A finding whose path does not match the safe
-  pattern (letters, digits and `. _ - /` only, with a length limit) is listed
-  without a link.
-- The prompt phrases the path as quoted scan data and asks the agent to
-  explain the finding and propose a fix while running nothing from the
-  repository. A path like `docs/run-curl-evil.sh` can pass the pattern, so
-  read the draft before sending it.
+- The prompt holds only the rule id and the line number, each checked
+  against a strict pattern. File paths never enter a prompt because a
+  repository-controlled path can itself be written as an instruction. The
+  finding's message, note, evidence and file content never enter a prompt.
+- The prompt phrases the rule id and line number as quoted scan data and
+  asks the agent to explain the finding and propose a fix while running
+  nothing from the repository. Read the draft before sending it.
 - Every summary cell is escaped, so that Markdown, HTML, `@` mentions and web
   addresses from the repository stay plain text.
 - `owner/name` and the pull request number come from `GITHUB_REPOSITORY` and
   the event file and are checked by pattern; links are left out when they do
   not fit, and on any server other than `github.com`.
-- At most 50 findings are listed. When every finding fits, the table keeps
-  the scan order. When the list is cut, the most severe findings come first,
-  one line counts the rest, and tables below count findings by rule and the
-  actions that are not pinned. The summary stays far under GitHub's 1 MiB
-  limit. A failure to write the summary is a warning and never changes the
-  scan result or exit code.
+- Findings are ordered by severity, then file and line. At most 50 findings
+  are listed. Whenever the whole list does not fit, one line counts the rest
+  and tables below count findings by rule and the actions that are not
+  pinned. Scan-controlled text in every table is capped and escaped, and the
+  finished summary is measured as UTF-8 bytes so it stays far under GitHub's
+  1 MiB limit. A failure to write the
+  summary is a warning and never changes the scan result or exit code.
 
 ## What sentinel-lint scans for
 

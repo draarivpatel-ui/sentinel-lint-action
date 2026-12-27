@@ -13,6 +13,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { displayLine } = require('./text.cjs');
 
 class ScanError extends Error {
   constructor(message) {
@@ -70,7 +71,7 @@ function runScan({ binPath, scanPath, severity, failOnFindings, jsonReportPath, 
   } catch (error) {
     if (error.status === undefined || error.status === null) {
       throw new ScanError(
-        `sentinel-lint did not run to completion: ${error.message}`.slice(0, 2000),
+        `sentinel-lint did not run to completion: ${detail(error.message)}`,
       );
     }
     exitCode = error.status;
@@ -79,11 +80,11 @@ function runScan({ binPath, scanPath, severity, failOnFindings, jsonReportPath, 
 
   if (exitCode === SCAN_EXIT.usage || exitCode === SCAN_EXIT.internal) {
     throw new ScanError(
-      `sentinel-lint exited with code ${exitCode} (${exitCode === SCAN_EXIT.usage ? 'usage or configuration error' : 'internal error'}): ${stderr.slice(0, 2000)}`,
+      `sentinel-lint exited with code ${exitCode} (${exitCode === SCAN_EXIT.usage ? 'usage or configuration error' : 'internal error'}): ${detail(stderr)}`,
     );
   }
   if (exitCode !== SCAN_EXIT.ok && exitCode !== SCAN_EXIT.findings && exitCode !== SCAN_EXIT.incomplete) {
-    throw new ScanError(`sentinel-lint exited with unexpected code ${exitCode}: ${stderr.slice(0, 2000)}`);
+    throw new ScanError(`sentinel-lint exited with unexpected code ${exitCode}: ${detail(stderr)}`);
   }
 
   let raw;
@@ -102,10 +103,11 @@ function runScan({ binPath, scanPath, severity, failOnFindings, jsonReportPath, 
 }
 
 function oneLine(value) {
-  return String(value)
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/##\[/g, '## [')
-    .trim();
+  return displayLine(value).trim();
+}
+
+function detail(value) {
+  return displayLine(value).slice(0, 2000);
 }
 
 /**

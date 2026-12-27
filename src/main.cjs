@@ -26,7 +26,7 @@ const {
   describeIncomplete,
 } = require('./scan.cjs');
 const { ReportError, jsonReportToSarif, serializeSarif } = require('./sarif.cjs');
-const { renderTextReport } = require('./report-text.cjs');
+const { renderTextReport, readExplainableRules } = require('./report-text.cjs');
 const { writeJobSummary } = require('./t3-summary.cjs');
 const { info, error, notice, warning, writeOutput } = require('./output.cjs');
 
@@ -140,7 +140,11 @@ async function run(env) {
     } else {
       fs.writeFileSync(
         reportFile,
-        renderTextReport(scan.report, { repository: env.GITHUB_REPOSITORY }),
+        renderTextReport(scan.report, {
+          repository: env.GITHUB_REPOSITORY,
+          scannerVersion: inputs.version,
+          explainableRules: readExplainableRules(packageRoot),
+        }),
         'utf8',
       );
     }

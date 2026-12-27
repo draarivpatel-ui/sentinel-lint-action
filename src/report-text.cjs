@@ -8,8 +8,11 @@
  * readable report, suitable for build logs and artifacts.
  */
 
+const fs = require('node:fs');
+const path = require('node:path');
+
 const { needsOverview, openFindings, renderOverviewLines } = require('./overview.cjs');
-const { singleLine } = require('./text.cjs');
+const { displayLine } = require('./text.cjs');
 
 const SEVERITY_ORDER = Object.freeze({ critical: 0, error: 1, warning: 2, info: 3 });
 
@@ -33,10 +36,36 @@ function diagnosticKey(entry) {
 }
 
 /**
+ * Read the rule ids that the installed scanner's explain command can answer.
+ * They are the headings of the rules reference inside the exact downloaded
+ * package, so plugin rules and invented report ids never receive a command
+ * that would only exit with "unknown rule id". A missing or unreadable file
+ * safely means no explain suggestion.
+ * @param {string} packageRoot root of the verified scanner package
+ * @returns {Set<string>}
+ */
+function readExplainableRules(packageRoot) {
+  const ids = new Set();
+  if (typeof packageRoot !== 'string' || packageRoot.length === 0) return ids;
+  let document;
+  try {
+    document = fs.readFileSync(path.join(packageRoot, 'docs', 'rules.md'), 'utf8');
+  } catch {
+    return ids;
+  }
+  for (const match of document.matchAll(/^## ([a-z][a-z0-9]*(?:-[a-z0-9]+)*\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*)[ 	]*$/gm)) {
+    ids.add(match[1]);
+  }
+  return ids;
+}
+
+/**
  * Render the report as plain text with a trailing newline.
  * @param {object} report parsed sentinel-lint JSON report
  * @param {object} [options]
  * @param {string} [options.repository] owner/name used only to group first-party unpinned actions
+ * @param {string} [options.scannerVersion] exact scanner version chosen for this run
+ * @param {Set<string>} [options.explainableRules] rule ids present in the installed scanner documentation
  * @returns {string}
  */
 function renderTextReport(report, options = {}) {
@@ -70,23 +99,23 @@ function renderTextReport(report, options = {}) {
       lines.push('incomplete scan: at least one part could not be checked, but the report did not name a reason');
     } else {
       lines.push(`incomplete scan: ${incomplete.length} ${incomplete.length === 1 ? 'part' : 'parts'} could not be checked`);
-      for (const reason of incomplete) lines.push(`  ${singleLine(reason.code)}: ${singleLine(reason.message)}`);
+      for (const reason of incomplete) lines.push(`  ${displayLine(reason.code)}: ${displayLine(reason.message)}`);
     }
     lines.push('');
   }
 
   const findings = [...report.findings].sort(compareFindings);
   for (const finding of findings) {
-    lines.push(`${singleLine(finding.severity)}  ${singleLine(finding.ruleId)}  ${singleLine(locationFor(finding))}`);
-    lines.push(`  ${singleLine(finding.message)}`);
-    if (typeof finding.note === 'string' && finding.note.length > 0) lines.push(`  note: ${singleLine(finding.note)}`);
-    if (finding.fix) lines.push(`  fix: ${singleLine(finding.fix)}`);
+    lines.push(`${displayLine(finding.severity)}  ${displayLine(finding.ruleId)}  ${displayLine(locationFor(finding))}`);
+    lines.push(`  ${displayLine(finding.message)}`);
+    if (typeof finding.note === 'string' && finding.note.length > 0) lines.push(`  note: ${displayLine(finding.note)}`);
+    if (finding.fix) lines.push(`  fix: ${displayLine(finding.fix)}`);
     if (Array.isArray(finding.related)) {
       for (const entry of finding.related) {
         if (!entry || typeof entry !== 'object') continue;
-        const kind = entry.kind ? ` [${singleLine(entry.kind)}]` : '';
+        const kind = entry.kind ? ` [${displayLine(entry.kind)}]` : '';
         lines.push(
-          `  related${kind}: ${singleLine(locationFor(entry))}${entry.message ? `  ${singleLine(entry.message)}` : ''}`,
+          `  related${kind}: ${displayLine(locationFor(entry))}${entry.message ? `  ${displayLine(entry.message)}` : ''}`,
         );
       }
     }
@@ -100,8 +129,8 @@ function renderTextReport(report, options = {}) {
   if (diagnostics.length > 0) {
     lines.push(`diagnostics: ${diagnostics.length}`);
     for (const diagnostic of diagnostics) {
-      const rule = diagnostic.ruleId ? ` (${singleLine(diagnostic.ruleId)})` : '';
-      lines.push(`  ${singleLine(diagnostic.code)}${rule}: ${singleLine(diagnostic.message)}`);
+      const rule = diagnostic.ruleId ? ` (${displayLine(diagnostic.ruleId)})` : '';
+      lines.push(`  ${displayLine(diagnostic.code)}${rule}: ${displayLine(diagnostic.message)}`);
     }
     lines.push('');
   }
@@ -112,10 +141,16 @@ function renderTextReport(report, options = {}) {
   }
 
   if (needsOverview(report)) {
-    lines.push(...renderOverviewLines(openFindings(report.findings), { repository: options.repository }));
+    lines.push(
+      ...renderOverviewLines(openFindings(report.findings), {
+        repository: options.repository,
+        scannerVersion: typeof options.scannerVersion === 'string' ? options.scannerVersion : version,
+        explainableRules: options.explainableRules,
+      }),
+    );
   }
 
   return `${lines.join('\n').replace(/\n{3,}/g, '\n\n')}\n`;
 }
 
-module.exports = { renderTextReport };
+module.exports = { renderTextReport, readExplainableRules };

@@ -2,8 +2,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
-const { renderTextReport } = require('../src/report-text.cjs');
+const { renderTextReport, readExplainableRules } = require('../src/report-text.cjs');
 
 function reportWith(findings) {
   return {
@@ -159,7 +162,8 @@ test('long reports end with urgent places, rule counts, unpinned actions and a n
     });
   }
 
-  const text = renderTextReport(reportWith(findings), { repository: 'octocat/hello-world' });
+  const explainableRules = new Set(['repo/z-urgent', 'actions/unpinned-action']);
+  const text = renderTextReport(reportWith(findings), { repository: 'octocat/hello-world', explainableRules });
   assert.ok(text.includes('Fix these first:'));
   assert.match(text, /CRITICAL\s+z\.mjs:1:1\s+repo\/z-urgent, 1 more in this file/);
   assert.ok(text.includes('Findings by rule:'));
@@ -168,7 +172,119 @@ test('long reports end with urgent places, rule counts, unpinned actions and a n
   assert.ok(text.includes('octocat/tool-a@v1'));
   assert.ok(text.includes('octocat/tool-b@v2'));
   assert.ok(text.includes('1 place with actions of this repository itself'));
-  assert.ok(text.trimEnd().endsWith('sentinel-lint explain repo/z-urgent'), 'the overview must end the report with a next command');
+  assert.ok(
+    text.trimEnd().endsWith('npx sentinel-lint@0.15.0 explain repo/z-urgent'),
+    'the overview must end the report with a next command that does not need a prior install',
+  );
+
+  const oldReport = reportWith(findings);
+  oldReport.tool.version = '0.12.2';
+  const oldText = renderTextReport(oldReport, { repository: 'octocat/hello-world', explainableRules });
+  assert.ok(!oldText.includes('explain repo/z-urgent'), 'scanner versions before explain must not suggest it');
+  assert.ok(!oldText.includes('Next, read what the first rule means'), 'the command lead-in goes out with the command');
+
+  const explicitOld = renderTextReport(reportWith(findings), {
+    repository: 'octocat/hello-world',
+    scannerVersion: '0.12.2',
+    explainableRules,
+  });
+  assert.ok(!explicitOld.includes('explain repo/z-urgent'), 'the chosen scanner version overrides report metadata');
+});
+
+test('the overview never suggests explain for plugin or unknown rules', () => {
+  const pluginOnly = [];
+  for (let index = 0; index < 18; index += 1) {
+    pluginOnly.push({
+      ruleId: 'plugin/invented-rule',
+      severity: 'critical',
+      category: 'plugin',
+      cwe: null,
+      file: `p${index}.mjs`,
+      line: 1,
+      column: 1,
+      message: 'plugin problem',
+      fix: null,
+      docsUrl: null,
+    });
+  }
+  const unknownText = renderTextReport(reportWith(pluginOnly), {
+    scannerVersion: '0.15.0',
+    explainableRules: new Set(['actions/unpinned-action']),
+  });
+  assert.ok(!unknownText.includes('explain plugin/invented-rule'));
+  assert.ok(!unknownText.includes('Next, read what the first rule means'));
+
+  const mixed = pluginOnly.concat([
+    {
+      ruleId: 'actions/unpinned-action',
+      severity: 'warning',
+      category: 'actions',
+      cwe: null,
+      file: '.github/workflows/ci.yml',
+      line: 4,
+      column: 1,
+      message: 'Third-party action "octocat/tool-a@v1" uses ref "main" but is not commit-pinned in the workflow or lockfile; pin it to a full 40 character commit SHA.',
+      fix: null,
+      docsUrl: null,
+    },
+  ]);
+  const mixedText = renderTextReport(reportWith(mixed), {
+    scannerVersion: '0.15.0',
+    explainableRules: new Set(['actions/unpinned-action']),
+  });
+  assert.ok(mixedText.includes('npx sentinel-lint@0.15.0 explain actions/unpinned-action'));
+  assert.ok(!mixedText.includes('explain plugin/invented-rule'));
+});
+
+test('hostile action text is neutralized in the overview', () => {
+  const hostileA = 'octocat/::add-mask:: ::set-output <img src=x> @everyone https://evil.example [ref][id]';
+  const hostileB = 'octocat/second::add-mask:: <b>@everyone www.evil.example [x][y]';
+  const findings = [];
+  for (let index = 0; index < 18; index += 1) {
+    const action = index % 2 === 0 ? hostileA : hostileB;
+    findings.push({
+      ruleId: 'actions/unpinned-action',
+      severity: 'warning',
+      category: 'actions',
+      cwe: null,
+      file: '.github/workflows/ci.yml',
+      line: index + 1,
+      column: 1,
+      message: `Third-party action "${action}" uses ref "main" but is not commit-pinned in the workflow or lockfile; pin it to a full 40 character commit SHA.`,
+      fix: null,
+      docsUrl: null,
+    });
+  }
+
+  const text = renderTextReport(reportWith(findings));
+  assert.ok(!text.includes('::add-mask::'));
+  assert.ok(!text.includes('::set-output'));
+  assert.ok(!text.includes('<img'));
+  assert.ok(!text.includes('<b>'));
+  assert.ok(!text.includes('@everyone'));
+  assert.ok(!text.includes('https://evil.example'));
+  assert.ok(!text.includes('www.evil.example'));
+  assert.ok(!text.includes('[ref][id]'));
+  assert.ok(!text.includes('[x][y]'));
+  assert.ok(text.includes(': :add-mask: :'));
+  assert.ok(text.includes('< img'));
+  assert.ok(text.includes('@ everyone'));
+});
+
+test('readExplainableRules reads rule headings from the installed package documentation', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-rules-doc-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, 'docs', 'rules.md'),
+    '# Rules\n\n## actions/script-injection\ntext\n## repo/child-process-injection\ntext\n## not a rule\n',
+    'utf8',
+  );
+  assert.deepEqual(
+    [...readExplainableRules(root)].sort(),
+    ['actions/script-injection', 'repo/child-process-injection'],
+  );
+  assert.equal(readExplainableRules(path.join(root, 'missing')).size, 0);
 });
 
 test('incomplete reasons and diagnostics render without duplicating the incomplete reason', () => {

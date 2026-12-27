@@ -15,7 +15,8 @@ const { execFileSync } = require('node:child_process');
 
 const { run } = require('../src/main.cjs');
 const { installSentinelLint } = require('../src/install.cjs');
-const { jsonReportToSarif } = require('../src/sarif.cjs');
+const { jsonReportToSarif, messageText } = require('../src/sarif.cjs');
+const { SUMMARY_SOFT_CAP } = require('../src/t3-summary.cjs');
 
 const SKIP = process.env.SENTINEL_ACTION_SKIP_NETWORK === '1';
 const VULNERABLE_FIXTURE = path.join(__dirname, 'fixtures', 'vulnerable');
@@ -163,7 +164,109 @@ test('project-only inputs are warnings with notes and severity error stays green
   assert.ok(summary.includes('write access'), 'the T3 job summary must show the note');
   const prompts = [...summary.matchAll(/prompt=([^&)]+)/g)].map((match) => decodeURIComponent(match[1]));
   assert.ok(prompts.length >= 1);
-  for (const prompt of prompts) assert.ok(!prompt.includes('write access'), 'a note must not enter a T3 draft prompt');
+  for (const prompt of prompts) {
+    assert.ok(!prompt.includes('write access'), 'a note must not enter a T3 draft prompt');
+    assert.ok(!prompt.includes('.github/workflows/ci.yml'), 'a repository path must not enter a T3 draft prompt');
+  }
+});
+
+test('hostile action text is neutralized in a real text overview and SARIF report', { skip: SKIP }, async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-hostile-actions-'));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const workflows = path.join(workspace, 'target', '.github', 'workflows');
+  fs.mkdirSync(workflows, { recursive: true });
+  const hostileA = 'octocat/::add-mask:: ::set-output <img src=x> @everyone https://evil.example [ref][id]';
+  const hostileB = 'octocat/second::add-mask:: <b>@everyone www.evil.example [x][y]';
+  const steps = [];
+  for (let index = 0; index < 18; index += 1) {
+    steps.push(`      - uses: "${index % 2 === 0 ? hostileA : hostileB}"`);
+  }
+  fs.writeFileSync(
+    path.join(workflows, 'hostile.yml'),
+    ['name: hostile-actions', 'on: push', 'jobs:', '  scan:', '    runs-on: ubuntu-latest', '    steps:', ...steps, ''].join('\n'),
+    'utf8',
+  );
+
+  const textRun = makeEnv(workspace, { INPUT_FORMAT: 'text', 'INPUT_FAIL-ON-FINDINGS': 'false' });
+  assert.equal(await run(textRun.env), 0);
+  const text = fs.readFileSync(readOutputs(textRun.outputFile).get('report-file'), 'utf8');
+  assert.ok(text.includes('Findings by rule:'), 'the invented workflow must produce a long report overview');
+  assert.match(text, /npx sentinel-lint@0\.15\.0 explain [a-z0-9/-]+/, 'the installed rule reference must select a real explain command');
+  assert.ok(!text.includes('::add-mask::'));
+  assert.ok(!text.includes('::set-output'));
+  assert.ok(!text.includes('<img'));
+  assert.ok(!text.includes('<b>'));
+  assert.ok(!text.includes('@everyone'));
+  assert.ok(!text.includes('https://evil.example'));
+  assert.ok(!text.includes('www.evil.example'));
+  assert.ok(!text.includes('[ref][id]'));
+  assert.ok(!text.includes('[x][y]'));
+
+  const sarifRun = makeEnv(workspace, { INPUT_FORMAT: 'sarif', 'INPUT_FAIL-ON-FINDINGS': 'false' });
+  assert.equal(await run(sarifRun.env), 0);
+  const sarif = JSON.parse(fs.readFileSync(readOutputs(sarifRun.outputFile).get('sarif-file'), 'utf8'));
+  const messages = sarif.runs[0].results.map((entry) => entry.message.text).join('\n');
+  assert.ok(messages.includes(': :add-mask: :'), 'the hostile action must reach this test as scan data');
+  assert.ok(!messages.includes('::add-mask::'));
+  assert.ok(!messages.includes('::set-output'));
+  assert.ok(!messages.includes('<img'));
+  assert.ok(!messages.includes('<b>'));
+  assert.ok(!messages.includes('@everyone'));
+  assert.ok(!messages.includes('https://evil.example'));
+  assert.ok(!messages.includes('www.evil.example'));
+  assert.ok(!messages.includes('[ref][id]'));
+  assert.ok(!messages.includes('[x][y]'));
+});
+
+test('a hostile repository with huge action names cannot overflow the job summary', { skip: SKIP }, async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-hostile-summary-'));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const workflows = path.join(workspace, 'target', '.github', 'workflows');
+  fs.mkdirSync(workflows, { recursive: true });
+
+  const hugeNames = [];
+  for (let fileIndex = 0; fileIndex < 5; fileIndex += 1) {
+    const hugeName = `octocat/${'a'.repeat(229990)}${fileIndex}@main`;
+    hugeNames.push(hugeName);
+    const steps = [`      - uses: ${hugeName}`];
+    for (let index = 0; index < 10; index += 1) {
+      steps.push(`      - uses: octocat/tool-${fileIndex}-${index}@main`);
+    }
+    const workflow = [
+      'name: hostile-summary',
+      'on: push',
+      'jobs:',
+      '  scan:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      ...steps,
+      '',
+    ].join('\n');
+    assert.ok(Buffer.byteLength(workflow, 'utf8') < 1024 * 1024, 'each invented workflow must stay scannable');
+    fs.writeFileSync(path.join(workflows, `hostile-${fileIndex}.yml`), workflow, 'utf8');
+  }
+
+  const summaryFile = path.join(workspace, 'github-summary.md');
+  const { env } = makeEnv(workspace, {
+    INPUT_FORMAT: 'json',
+    'INPUT_FAIL-ON-FINDINGS': 'false',
+    'INPUT_T3-CODE-LINKS': 'true',
+    GITHUB_STEP_SUMMARY: summaryFile,
+    GITHUB_REPOSITORY: 'octocat/hello-world',
+    GITHUB_EVENT_NAME: 'push',
+  });
+
+  const code = await run(env);
+  assert.equal(code, 0);
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  const bytes = Buffer.byteLength(summary, 'utf8');
+  assert.ok(bytes <= SUMMARY_SOFT_CAP, `summary is ${bytes} bytes`);
+  assert.ok(bytes < 1024 * 1024, 'GitHub rejects job summaries of 1 MiB or more');
+  assert.ok(summary.includes('| Action that is not pinned | Places |'), 'the test must exercise the action count table');
+  for (const hugeName of hugeNames) {
+    assert.ok(!summary.includes(hugeName), 'a complete huge action name reached the summary');
+  }
+  assert.ok(!summary.includes('a'.repeat(201)), 'action names must be cut at 200 characters before escaping');
 });
 
 test('a configured rule severity keeps project-only inputs at the old threshold', { skip: SKIP }, async (t) => {
@@ -320,7 +423,11 @@ test('converted SARIF matches the native scanner SARIF in result count and rule 
   assert.deepEqual(convertedLevels, nativeLevels);
   const nativeMessages = native.runs[0].results.map((r) => r.message.text).sort();
   const convertedMessages = converted.runs[0].results.map((r) => r.message.text).sort();
-  assert.deepEqual(convertedMessages, nativeMessages, 'converted SARIF must carry notes and link hygiene exactly like the native reporter');
+  assert.deepEqual(
+    convertedMessages,
+    nativeMessages.map(messageText).sort(),
+    'converted SARIF must carry the native notes and then apply the action display hygiene',
+  );
   assert.equal(
     converted.runs[0].invocations[0].executionSuccessful,
     native.runs[0].invocations[0].executionSuccessful,

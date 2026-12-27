@@ -7,7 +7,7 @@
  * of this action.
  */
 
-const { singleLine } = require('./text.cjs');
+const { displayLine, singleLine } = require('./text.cjs');
 
 const SEVERITY_RANK = Object.freeze({ info: 0, warning: 1, error: 2, critical: 3 });
 const UNPINNED_ACTION = 'actions/unpinned-action';
@@ -93,6 +93,34 @@ function isUrgent(finding) {
   return severityRank(finding.severity) >= severityRank('error');
 }
 
+/**
+ * The scanner gained the explain command in 0.13.0. Pre-release versions are
+ * treated conservatively as not having it, because the action cannot know
+ * which feature state a pre-release carries.
+ * @param {string} version exact scanner version chosen for the run
+ * @returns {boolean}
+ */
+function supportsExplain(version) {
+  const match = String(version).match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/);
+  if (match === null || match[4] !== undefined) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return major > 0 || minor >= 13;
+}
+
+/**
+ * npx runs the exact scanner package already chosen for this action run, so
+ * the suggested command does not depend on a sentinel-lint command already
+ * being installed on the user's machine.
+ * @param {string} ruleId
+ * @param {string} scannerVersion
+ * @returns {string | null}
+ */
+function explainCommand(ruleId, scannerVersion) {
+  if (!supportsExplain(scannerVersion)) return null;
+  return `npx sentinel-lint@${singleLine(scannerVersion)} explain ${singleLine(ruleId)}`;
+}
+
 /** Critical and error findings, those of one rule in one file as one entry. */
 function urgentPlaces(findings) {
   const places = new Map();
@@ -124,7 +152,7 @@ function needsOverview(report) {
 
 function locationFor(finding) {
   if (typeof finding.file !== 'string' || finding.file.length === 0) return '(repository)';
-  return `${singleLine(finding.file)}:${finding.line}:${finding.column}`;
+  return `${displayLine(finding.file)}:${finding.line}:${finding.column}`;
 }
 
 /**
@@ -132,7 +160,7 @@ function locationFor(finding) {
  * The fixed limits match the widest terminal overview of the scanner: five
  * urgent places, twelve rules and five action names per rule.
  */
-function renderOverviewLines(findings, { repository } = {}) {
+function renderOverviewLines(findings, { repository, scannerVersion, explainableRules } = {}) {
   const open = openFindings(findings);
   const places = urgentPlaces(open);
   const rules = countRules(open, repository);
@@ -141,8 +169,8 @@ function renderOverviewLines(findings, { repository } = {}) {
   if (places.length > 0) {
     lines.push('Fix these first:');
     for (const { finding, count } of places.slice(0, 5)) {
-      const severity = singleLine(finding.severity).toUpperCase().padEnd(8);
-      const rule = singleLine(finding.ruleId) + (count > 1 ? `, ${count - 1} more in this file` : '');
+      const severity = displayLine(finding.severity).toUpperCase().padEnd(8);
+      const rule = displayLine(finding.ruleId) + (count > 1 ? `, ${count - 1} more in this file` : '');
       lines.push(`  ${severity}  ${locationFor(finding)}  ${rule}`);
     }
     const rest = places.slice(5).reduce((sum, place) => sum + place.count, 0);
@@ -156,17 +184,17 @@ function renderOverviewLines(findings, { repository } = {}) {
   const digits = Math.max(...rules.map((rule) => String(rule.count).length));
   const indent = ' '.repeat(2 + 8 + 2 + digits + 2);
   for (const rule of rules.slice(0, 12)) {
-    const severity = singleLine(rule.severity).toUpperCase().padEnd(8);
-    const lower = rule.lower.map((entry) => `, ${entry.count} more as ${singleLine(entry.severity)}`).join('');
+    const severity = displayLine(rule.severity).toUpperCase().padEnd(8);
+    const lower = rule.lower.map((entry) => `, ${entry.count} more as ${displayLine(entry.severity)}`).join('');
     const hasList = rule.actions.length + (rule.ownPlaces > 0 ? 1 : 0) > 1;
     const actions = hasList ? ', by action:' : '';
-    lines.push(`  ${severity}  ${String(rule.count).padStart(digits)}  ${singleLine(rule.ruleId)}${lower}${actions}`);
+    lines.push(`  ${severity}  ${String(rule.count).padStart(digits)}  ${displayLine(rule.ruleId)}${lower}${actions}`);
     if (!hasList) continue;
 
     const shown = rule.actions.slice(0, 5);
     const room = String(Math.max(rule.ownPlaces, ...shown.map((action) => action.places))).length;
     for (const { name, places: used } of shown) {
-      lines.push(`${indent}${String(used).padStart(room)} ${plural(used, 'place').padEnd(6)}  ${singleLine(name)}`);
+      lines.push(`${indent}${String(used).padStart(room)} ${plural(used, 'place').padEnd(6)}  ${displayLine(name)}`);
     }
     const more = rule.actions.length - shown.length;
     if (more > 0) lines.push(`${indent}${more} more ${plural(more, 'action')}`);
@@ -177,7 +205,10 @@ function renderOverviewLines(findings, { repository } = {}) {
   const hidden = rules.length - 12;
   if (hidden > 0) lines.push(`  ${hidden} more ${plural(hidden, 'rule')}`);
 
-  lines.push('', 'Next, read what the first rule means and how to fix it:', `  sentinel-lint explain ${singleLine(rules[0].ruleId)}`);
+  const known = explainableRules instanceof Set ? explainableRules : new Set(Array.isArray(explainableRules) ? explainableRules : []);
+  const explainable = rules.find((rule) => known.has(rule.ruleId));
+  const next = explainable === undefined ? null : explainCommand(explainable.ruleId, scannerVersion);
+  if (next !== null) lines.push('', 'Next, read what the first rule means and how to fix it:', `  ${next}`);
   return lines;
 }
 
@@ -190,4 +221,5 @@ module.exports = {
   countRules,
   needsOverview,
   renderOverviewLines,
+  supportsExplain,
 };

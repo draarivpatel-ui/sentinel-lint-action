@@ -102,7 +102,20 @@ test('incomplete scan descriptions name the reasons', () => {
   assert.match(text, /file-limit: stopped after 1 files/);
   assert.match(describeIncomplete([]), /did not name a reason/);
 
-  const hostile = describeIncomplete([{ code: 'x', message: 'one ##[error] two\nthree' }]);
+  const hostile = describeIncomplete([
+    {
+      code: 'finding-limit',
+      message: 'k8s/::add-mask::\u202e.yaml ##[error] <img src=x> @everyone https://evil.example [ref][id]\nthree',
+    },
+  ]);
+  assert.equal(hostile.includes('::add-mask::'), false);
+  assert.equal(hostile.includes('\u202e'), false);
   assert.equal(hostile.includes('##['), false);
+  assert.equal(hostile.includes('<img'), false);
+  assert.equal(hostile.includes('@everyone'), false);
+  assert.equal(hostile.includes('https://evil.example'), false);
+  assert.equal(hostile.includes('[ref][id]'), false);
   assert.equal(hostile.includes('\n'), false);
+  assert.ok(hostile.includes(': :add-mask: :'));
+  assert.ok(hostile.includes('## [error]'));
 });

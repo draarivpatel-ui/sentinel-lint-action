@@ -140,17 +140,28 @@ test('severity levels map exactly like the upstream scanner reporter', () => {
   assert.equal(byRule.get('repo/child-process-injection'), 'error');
 });
 
-test('finding notes join the SARIF message without live links or control characters', () => {
+test('finding notes join the SARIF message without live markup, links, mentions or control characters', () => {
   const report = sampleReport();
-  const note = 'Only project text writes docs/x.md [x](https://evil.example) <https://evil.example> \u001b\u202e';
+  const note =
+    'Only project text writes docs/x.md [x](https://evil.example) <https://evil.example> ' +
+    '<img src=x> @everyone www.evil.example [ref][id] ::add-mask:: \u001b\u202e';
   report.findings[1].note = note;
 
   const sarif = jsonReportToSarif(report);
   const result = sarif.runs[0].results.find((entry) => entry.ruleId === 'repo/child-process-injection');
   assert.ok(result.message.text.includes('Only project text writes docs/x.md'));
-  assert.ok(result.message.text.endsWith(note.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, ' ').replace('](', '] (').replace('<https://', '< https://')));
   assert.ok(!result.message.text.includes('](https://evil.example)'));
   assert.ok(!result.message.text.includes('<https://evil.example'));
+  assert.ok(!result.message.text.includes('https://evil.example'));
+  assert.ok(!result.message.text.includes('www.evil.example'));
+  assert.ok(!result.message.text.includes('<img'));
+  assert.ok(!result.message.text.includes('@everyone'));
+  assert.ok(!result.message.text.includes('[ref][id]'));
+  assert.ok(!result.message.text.includes('::add-mask::'));
+  assert.ok(result.message.text.includes('[ref] [id]'));
+  assert.ok(result.message.text.includes('< img'));
+  assert.ok(result.message.text.includes('@ everyone'));
+  assert.ok(result.message.text.includes(': :add-mask: :'));
   assert.ok(!/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/.test(result.message.text));
 
   const withoutNote = { ...report.findings[1] };
