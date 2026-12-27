@@ -47,7 +47,10 @@ function plural(count, singular) {
 /** Every action that is not pinned, with the number of places that use it. */
 function countActions(findings, repository) {
   const names = objectFindings(findings)
-    .map((finding) => /^Third-party action "([^"]+)"/.exec(String(finding.message ?? ''))?.[1])
+    .map((finding) => {
+      const match = String(finding.message ?? '').match(/^Third-party action "([^"]+)"/);
+      return match === null ? undefined : match[1];
+    })
     .filter((name) => name !== undefined);
   const own = typeof repository === 'string' && repository.length > 0 ? repository.toLowerCase() : undefined;
   const isOwn = (name) => own !== undefined && [`${own}/`, `${own}@`].some((start) => name.toLowerCase().startsWith(start));
