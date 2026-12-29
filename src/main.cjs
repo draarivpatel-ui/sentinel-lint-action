@@ -73,6 +73,44 @@ function logFindings(report, reportBasename, options) {
 }
 
 /**
+ * The folder that the scanner names files from: the scanned one, and for .github or
+ * anything in it the folder around .github. The same rule as in its src/walk.mjs.
+ */
+function reportFolder(scanPath) {
+  const own = fs.statSync(scanPath).isDirectory() ? scanPath : path.dirname(scanPath);
+  const segments = own.split(path.sep);
+  const index = segments.lastIndexOf('.github');
+  if (index <= 0) return own;
+  const github = segments.slice(0, index + 1).join(path.sep);
+  if (fs.existsSync(path.join(github, '.git')) || fs.existsSync(path.join(github, '.github'))) return own;
+  return segments.slice(0, index).join(path.sep) || path.sep;
+}
+
+/** A copy of the report whose findings name each file from the root of the workspace. */
+function reportForRendering(report, workspace, scanPath) {
+  if (!report || !Array.isArray(report.findings)) return report;
+  const root = reportFolder(scanPath);
+  // The scan path has its links resolved, so the workspace needs the same.
+  const realWorkspace = fs.realpathSync.native(workspace);
+  const relativeEntry = (entry) => {
+    // A finding about the whole repository names no file.
+    if (!entry || typeof entry !== 'object' || typeof entry.file !== 'string' || entry.file === '' || entry.file === '.') return entry;
+    const file = path.relative(realWorkspace, path.resolve(root, entry.file)).split(path.sep).join('/');
+    return { ...entry, file };
+  };
+  return {
+    ...report,
+    findings: report.findings.map((finding) => {
+      if (!finding || typeof finding !== 'object') return finding;
+      return {
+        ...relativeEntry(finding),
+        ...(Array.isArray(finding.related) ? { related: finding.related.map(relativeEntry) } : {}),
+      };
+    }),
+  };
+}
+
+/**
  * Run the action. Resolves with the process exit code.
  * @param {object} env usually process.env
  * @returns {Promise<number>}
@@ -157,6 +195,7 @@ async function run(env) {
     const incomplete = incompleteReasons(scan.report);
     const complete = scanIsComplete(scan.report, scan.exitCode);
 
+    const renderReport = reportForRendering(scan.report, workspace, scanPath);
     const textOptions = {
       repository: env.GITHUB_REPOSITORY,
       scannerVersion: inputs.version,
@@ -169,7 +208,7 @@ async function run(env) {
     } else if (inputs.format === 'sarif') {
       let sarifText;
       try {
-        sarifText = serializeSarif(jsonReportToSarif(scan.report));
+        sarifText = serializeSarif(jsonReportToSarif(renderReport));
       } catch (err) {
         if (err instanceof ReportError) {
           error(`could not convert the scan report to SARIF: ${err.message}`);
@@ -181,7 +220,7 @@ async function run(env) {
     } else {
       fs.writeFileSync(
         reportFile,
-        renderTextReport(scan.report, textOptions),
+        renderTextReport(renderReport, textOptions),
         'utf8',
       );
     }
@@ -198,11 +237,11 @@ async function run(env) {
         `report written to ${reportBasename}`,
     );
 
-    const said = count > 0 ? logFindings(scan.report, reportBasename, textOptions) : `see ${reportBasename}`;
+    const said = count > 0 ? logFindings(renderReport, reportBasename, textOptions) : `see ${reportBasename}`;
 
     if (inputs.t3CodeLinks) {
       try {
-        if (writeJobSummary(env, scan.report)) {
+        if (writeJobSummary(env, renderReport)) {
           info('sentinel-lint-action: job summary written with Open in T3 Code draft links');
         }
       } catch (err) {
