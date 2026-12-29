@@ -202,3 +202,58 @@ for (const complete of [true, false]) {
     assert.match(log, /::notice::.*1 finding.*fail-on-findings is false/);
   });
 }
+
+async function runAndCapture(t, scanReport, exitCode, extra = {}) {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinel-main-log-'));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const main = loadMainForScan(t, scanReport, exitCode);
+  const write = process.stdout.write;
+  let log = '';
+  process.stdout.write = (chunk) => {
+    log += chunk;
+    return true;
+  };
+  try {
+    const code = await main.run({ GITHUB_WORKSPACE: workspace, GITHUB_OUTPUT: path.join(workspace, 'output'), ...extra });
+    return { code, log };
+  } finally {
+    process.stdout.write = write;
+  }
+}
+
+test('a red step names the findings in the log, whatever the report format is', async (t) => {
+  const hostile = { ...warningFinding(), message: '::error::made up ##[error]made up' };
+  const { code, log } = await runAndCapture(t, report({ findings: [warningFinding(), hostile] }), SCAN_EXIT.findings);
+  assert.equal(code, 1);
+  assert.match(log, /^warning {2}actions\/missing-permissions {2}\.github\/workflows\/ci\.yml:1:1$/m);
+  assert.match(log, /^ {2}fix: Add a workflow level permissions block\.$/m);
+  // Text of the scanned repository stands where the runner reads no commands.
+  const [, token] = /^::stop-commands::(\S{20,})$/m.exec(log);
+  const quiet = log.slice(log.indexOf(token) + token.length, log.indexOf(`::${token}::`));
+  assert.ok(quiet.includes('::error::made up'));
+  assert.ok(!log.includes('##[error]'));
+});
+
+test('a very long report has one line for each finding in the log, the worst first', async (t) => {
+  const many = (length) => Array.from({ length }, (_, index) => ({ ...warningFinding(), line: index + 1 }));
+  const error = { ...warningFinding(), severity: 'error', line: 999 };
+  const places = (log) => log.match(/^(?:warning|error) {2}actions\/missing-permissions {2}\.github\/workflows\/ci\.yml:\d+:1$/gm);
+
+  const all = await runAndCapture(t, report({ findings: [...many(120), error] }), SCAN_EXIT.findings);
+  assert.equal(places(all.log).length, 121);
+  assert.match(places(all.log)[0], /^error .*:999:1$/);
+  assert.match(all.log, /::error::.*the log above lists them$/m);
+
+  const { log } = await runAndCapture(t, report({ findings: [...many(230), error] }), SCAN_EXIT.findings);
+  assert.equal(places(log).length, 200);
+  assert.match(places(log)[0], /^error .*:999:1$/);
+  assert.match(log, /^31 more in sentinel-lint\.sarif$/m);
+  assert.match(log, /231 {2}actions\/missing-permissions|230 more as warning/);
+  assert.match(log, /::error::.*the log above lists the worst 200 of them, and sentinel-lint\.sarif has all$/m);
+});
+
+test('a scan without findings adds no list to the log', async (t) => {
+  const { code, log } = await runAndCapture(t, report(), 0);
+  assert.equal(code, 0);
+  assert.doesNotMatch(log, /stop-commands/);
+});

@@ -213,6 +213,7 @@ function renderOverviewLines(findings, { repository, scannerVersion, explainable
 }
 
 module.exports = {
+  locationFor,
   PAGE_ROWS,
   UNPINNED_ACTION,
   severityRank,

@@ -24,7 +24,7 @@ straight into GitHub code scanning.
 ## Choosing an action
 
 The scanner repository also publishes its own composite action as
-`uses: draarivpatel-ui/sentinel-lint@v0.15.0`, documented in
+`uses: draarivpatel-ui/sentinel-lint@v0.19.0`, documented in
 `docs/GITHUB_ACTION.md` there. Use the scanner's action for its native
 inputs, step summaries and baseline support; use this action when you want
 this repository's independently pinned scanner install, simple
@@ -47,7 +47,7 @@ jobs:
   sentinel-lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run sentinel-lint
         id: sentinel
@@ -59,7 +59,7 @@ jobs:
           fail-on-findings: 'false'
 
       - name: Upload SARIF to code scanning
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: ${{ steps.sentinel.outputs.sarif-file }}
 ```
@@ -93,6 +93,10 @@ private repositories and is good practice everywhere.
 | `scan-complete` | `true` when every file and rule could be checked, `false` when the scan ended incomplete. |
 
 ## Report formats
+
+The log of the step lists the findings in every format. When the report is very long, the
+log has one line for each of the worst 200 findings and the counts by rule, and the report
+file has the rest.
 
 The action runs one scan in the scanner's machine readable JSON format and
 renders the requested report from it in pure zero-dependency Node.js:

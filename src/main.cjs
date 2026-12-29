@@ -10,6 +10,7 @@
  * step when findings reach the fail threshold or the scan is incomplete.
  */
 
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -27,7 +28,9 @@ const {
 } = require('./scan.cjs');
 const { ReportError, jsonReportToSarif, serializeSarif } = require('./sarif.cjs');
 const { renderTextReport, readExplainableRules } = require('./report-text.cjs');
+const { locationFor, openFindings, renderOverviewLines, worstFirst } = require('./overview.cjs');
 const { writeJobSummary } = require('./t3-summary.cjs');
+const { singleLine } = require('./text.cjs');
 const { info, error, notice, warning, writeOutput } = require('./output.cjs');
 
 const REPORT_BASENAMES = Object.freeze({
@@ -35,6 +38,39 @@ const REPORT_BASENAMES = Object.freeze({
   json: 'sentinel-lint-report.json',
   sarif: 'sentinel-lint.sarif',
 });
+
+// A longer list hides the end of the log, where a person looks first.
+const MAX_LOG_LINES = 300;
+const MAX_LOG_FINDINGS = 200;
+
+/**
+ * Print the findings into the log. The report file is gone with the runner
+ * unless a later step keeps it, so a red step has to say itself what it found.
+ * The lines hold text of the scanned repository, so the runner is told to read
+ * no commands until the random token comes. A long report gets one line for
+ * each finding, the worst first.
+ * @returns {string} what the log holds, for the last message of the step
+ */
+function logFindings(report, reportBasename, options) {
+  let said = 'the log above lists them';
+  let lines = renderTextReport(report, options).trimEnd().split('\n');
+  if (lines.length > MAX_LOG_LINES) {
+    const findings = worstFirst(openFindings(report.findings));
+    lines = findings
+      .slice(0, MAX_LOG_FINDINGS)
+      .map((finding) => `${singleLine(finding.severity)}  ${singleLine(finding.ruleId)}  ${locationFor(finding)}`);
+    if (findings.length > MAX_LOG_FINDINGS) {
+      lines.push(`${findings.length - MAX_LOG_FINDINGS} more in ${reportBasename}`);
+      said = `the log above lists the worst ${MAX_LOG_FINDINGS} of them, and ${reportBasename} has all`;
+    }
+    lines.push('', ...renderOverviewLines(findings, options), '', `What each finding means is in ${reportBasename}.`);
+  }
+  const token = randomUUID();
+  process.stdout.write(`::stop-commands::${token}\n`);
+  for (const line of lines) info(line);
+  process.stdout.write(`::${token}::\n`);
+  return said;
+}
 
 /**
  * Run the action. Resolves with the process exit code.
@@ -121,6 +157,11 @@ async function run(env) {
     const incomplete = incompleteReasons(scan.report);
     const complete = scanIsComplete(scan.report, scan.exitCode);
 
+    const textOptions = {
+      repository: env.GITHUB_REPOSITORY,
+      scannerVersion: inputs.version,
+      explainableRules: readExplainableRules(packageRoot),
+    };
     const reportBasename = REPORT_BASENAMES[inputs.format];
     const reportFile = path.join(workspace, reportBasename);
     if (inputs.format === 'json') {
@@ -140,11 +181,7 @@ async function run(env) {
     } else {
       fs.writeFileSync(
         reportFile,
-        renderTextReport(scan.report, {
-          repository: env.GITHUB_REPOSITORY,
-          scannerVersion: inputs.version,
-          explainableRules: readExplainableRules(packageRoot),
-        }),
+        renderTextReport(scan.report, textOptions),
         'utf8',
       );
     }
@@ -160,6 +197,8 @@ async function run(env) {
         `${typeof summary.filesScanned === 'number' ? summary.filesScanned : 0} files; ` +
         `report written to ${reportBasename}`,
     );
+
+    const said = count > 0 ? logFindings(scan.report, reportBasename, textOptions) : `see ${reportBasename}`;
 
     if (inputs.t3CodeLinks) {
       try {
@@ -180,7 +219,7 @@ async function run(env) {
     if (scan.exitCode === SCAN_EXIT.findings) {
       error(
         `sentinel-lint found findings at or above the "${inputs.severity}" severity threshold; ` +
-          'see the report file for details',
+          said,
       );
       failed = true;
     }
