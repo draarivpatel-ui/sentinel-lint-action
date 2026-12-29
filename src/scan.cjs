@@ -150,8 +150,9 @@ function describeIncomplete(reasons) {
   }
   const parts = reasons.slice(0, 10).map((reason) => {
     const code = oneLine(reason.code || 'unknown');
+    const rule = oneLine(reason.ruleId || '');
     const message = oneLine(reason.message || 'no detail supplied');
-    return `${code}: ${message}`;
+    return `${code}${rule === '' ? '' : ` (${rule})`}: ${message}`;
   });
   const more = reasons.length > 10 ? `; ... ${reasons.length - 10} more` : '';
   return (

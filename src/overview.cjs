@@ -52,8 +52,8 @@ function countActions(findings, repository) {
       return match === null ? undefined : match[1];
     })
     .filter((name) => name !== undefined);
-  const own = typeof repository === 'string' && repository.length > 0 ? repository.toLowerCase() : undefined;
-  const isOwn = (name) => own !== undefined && [`${own}/`, `${own}@`].some((start) => name.toLowerCase().startsWith(start));
+  const owner = typeof repository === 'string' && repository.length > 0 ? `${repository.split('/')[0].toLowerCase()}/` : undefined;
+  const isOwn = (name) => owner !== undefined && name.toLowerCase().startsWith(owner);
   const others = names.filter((name) => !isOwn(name));
   return {
     actions: [...countBy(others, (name) => name)]
@@ -199,7 +199,7 @@ function renderOverviewLines(findings, { repository, scannerVersion, explainable
     const more = rule.actions.length - shown.length;
     if (more > 0) lines.push(`${indent}${more} more ${plural(more, 'action')}`);
     if (rule.ownPlaces > 0) {
-      lines.push(`${indent}${String(rule.ownPlaces).padStart(room)} ${plural(rule.ownPlaces, 'place')} with actions of this repository itself`);
+      lines.push(`${indent}${String(rule.ownPlaces).padStart(room)} ${plural(rule.ownPlaces, 'place')} with actions of the owner of this repository`);
     }
   }
   const hidden = rules.length - 12;

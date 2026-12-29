@@ -99,7 +99,10 @@ function renderTextReport(report, options = {}) {
       lines.push('incomplete scan: at least one part could not be checked, but the report did not name a reason');
     } else {
       lines.push(`incomplete scan: ${incomplete.length} ${incomplete.length === 1 ? 'part' : 'parts'} could not be checked`);
-      for (const reason of incomplete) lines.push(`  ${singleLine(reason.code)}: ${singleLine(reason.message)}`);
+      for (const reason of incomplete) {
+        const rule = reason.ruleId ? ` (${singleLine(reason.ruleId)})` : '';
+        lines.push(`  ${singleLine(reason.code)}${rule}: ${singleLine(reason.message)}`);
+      }
     }
     lines.push('');
   }

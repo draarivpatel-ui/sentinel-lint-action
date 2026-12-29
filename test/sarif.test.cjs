@@ -202,6 +202,21 @@ test('fingerprints are stable and independent of the line number', () => {
   assert.notEqual(fingerprintFor(finding), fingerprintFor(other));
 });
 
+test('mcp invalid-config fingerprints ignore the position inside the message', () => {
+  const base = {
+    ruleId: 'mcp/invalid-config',
+    file: 'mcp-config.json',
+    message: 'MCP configuration is nested too deep to check: maximum nesting depth exceeded at line 1, column 538.',
+  };
+  const moved = {
+    ...base,
+    message: 'MCP configuration is nested too deep to check: maximum nesting depth exceeded at line 4, column 12.',
+  };
+  assert.equal(fingerprintFor(base), fingerprintFor(moved));
+  const different = { ...base, message: 'MCP configuration is not valid JSON: unexpected end of input.' };
+  assert.notEqual(fingerprintFor(base), fingerprintFor(different));
+});
+
 test('serialization round trips as parseable JSON with a trailing newline', () => {
   const text = serializeSarif(jsonReportToSarif(sampleReport()));
   assert.ok(text.endsWith('\n'));
@@ -265,6 +280,24 @@ test('incomplete scans set executionSuccessful false and diagnostics become noti
   const diagnostic = invocation.toolExecutionNotifications.find((entry) => entry.descriptor.id === 'yaml-syntax');
   assert.equal(diagnostic.level, 'warning');
   assert.equal(diagnostic.properties.ruleId, 'k8s/privileged-container');
+});
+
+test('an incomplete reason missing from capped diagnostics still becomes an error notification', () => {
+  const report = sampleReport();
+  const reason = {
+    code: 'finding-scan-limit',
+    message: 'the report holds 300000 findings; 20 more were left out, those with the lowest severity first',
+  };
+  report.summary.complete = false;
+  report.incomplete = [reason];
+  report.diagnostics = [{ code: 'yaml-syntax', ruleId: 'k8s/privileged-container', message: 'the rest was still read' }];
+
+  const sarif = jsonReportToSarif(report);
+  const notifications = sarif.runs[0].invocations[0].toolExecutionNotifications;
+  const incompleteNotification = notifications.find((entry) => entry.descriptor.id === 'finding-scan-limit');
+  assert.ok(incompleteNotification, 'the incomplete reason must reach SARIF even when ordinary diagnostics are capped');
+  assert.equal(incompleteNotification.level, 'error');
+  assert.match(incompleteNotification.message.text, /300000 findings/);
 });
 
 test('a complete scan sets executionSuccessful true', () => {

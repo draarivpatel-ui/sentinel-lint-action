@@ -71,7 +71,10 @@ function artifactUri(filePath) {
  * @returns {string}
  */
 function fingerprintFor(finding) {
-  const material = [finding.ruleId, finding.file || '', finding.message].join('\u0000');
+  const message = finding.ruleId === 'mcp/invalid-config'
+    ? String(finding.message).replace(/ at line \d+, column \d+\.$/, '.')
+    : finding.message;
+  const material = [finding.ruleId, finding.file || '', message].join('\u0000');
   return createHash('sha256').update(material, 'utf8').digest('hex').slice(0, 32);
 }
 
@@ -241,9 +244,11 @@ function jsonReportToSarif(report) {
     : [];
   const complete = incomplete.length === 0 && summary.complete !== false;
   const ruleErrors = Number.isInteger(summary.ruleErrors) && summary.ruleErrors >= 0 ? summary.ruleErrors : 0;
-  const incompleteKeys = new Set(incomplete.map((reason) => `${reason.code}|${reason.message}`));
-  const notifications = diagnostics.map((diagnostic) => ({
-    level: incompleteKeys.has(`${diagnostic.code}|${diagnostic.message}`) ? 'error' : 'warning',
+  const diagnosticKey = (entry) => JSON.stringify([entry.code, entry.ruleId, entry.message]);
+  const incompleteKeys = new Set(incomplete.map(diagnosticKey));
+  const reportedKeys = new Set(diagnostics.map(diagnosticKey));
+  const notifications = [...diagnostics, ...incomplete.filter((reason) => !reportedKeys.has(diagnosticKey(reason)))].map((diagnostic) => ({
+    level: incompleteKeys.has(diagnosticKey(diagnostic)) ? 'error' : 'warning',
     message: { text: messageText(diagnostic.message || '') },
     descriptor: { id: String(diagnostic.code || 'diagnostic') },
     properties: { ...(diagnostic.ruleId === undefined ? {} : { ruleId: diagnostic.ruleId }) },
