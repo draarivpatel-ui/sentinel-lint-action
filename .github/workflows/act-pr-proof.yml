@@ -1,0 +1,167 @@
+name: act-pr-proof
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  sentinel-readme:
+    name: sentinel README and SARIF
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run sentinel-lint
+        id: sentinel
+        uses: draarivpatel-ui/sentinel-lint-action@v1
+        with:
+          path: '.'
+          severity: warning
+          format: sarif
+          fail-on-findings: 'false'
+      - name: Upload SARIF to code scanning
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ steps.sentinel.outputs.sarif-file }}
+      - name: Show scan outputs and SARIF locations
+        env:
+          FINDINGS: ${{ steps.sentinel.outputs.findings-count }}
+          COMPLETE: ${{ steps.sentinel.outputs.scan-complete }}
+        run: |
+          printf 'findings-count=%s scan-complete=%s\n' "$FINDINGS" "$COMPLETE"
+          node -e 'const fs=require("fs");const s=JSON.parse(fs.readFileSync("sentinel-lint.sarif","utf8"));for(const r of s.runs[0].results){const l=r.locations[0].physicalLocation;console.log(r.ruleId+" "+l.artifactLocation.uri+":"+l.region.startLine+":"+l.region.startColumn)}'
+
+  sentinel-changed:
+    name: sentinel finding in changed file
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run sentinel-lint
+        id: sentinel
+        uses: draarivpatel-ui/sentinel-lint-action@v1
+        with:
+          path: 'proof-fixtures/changed'
+          severity: warning
+          format: json
+          fail-on-findings: 'true'
+          t3-code-links: 'true'
+      - name: Print report
+        if: always()
+        run: cat sentinel-lint-report.json
+
+  sentinel-old:
+    name: sentinel finding only in old file
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run sentinel-lint
+        id: sentinel
+        uses: draarivpatel-ui/sentinel-lint-action@v1
+        with:
+          path: 'proof-fixtures/old'
+          severity: warning
+          format: json
+          fail-on-findings: 'true'
+          t3-code-links: 'true'
+      - name: Print report
+        if: always()
+        run: cat sentinel-lint-report.json
+
+  sentinel-clean:
+    name: sentinel no finding
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run sentinel-lint
+        id: sentinel
+        uses: draarivpatel-ui/sentinel-lint-action@v1
+        with:
+          path: 'proof-fixtures/clean'
+          severity: warning
+          format: json
+          fail-on-findings: 'true'
+      - name: Print report
+        if: always()
+        run: cat sentinel-lint-report.json
+
+  sentinel-names:
+    name: sentinel spaces and non-ASCII name
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run sentinel-lint
+        id: sentinel
+        uses: draarivpatel-ui/sentinel-lint-action@v1
+        with:
+          path: 'proof-fixtures/names'
+          severity: warning
+          format: json
+          fail-on-findings: 'true'
+          t3-code-links: 'true'
+      - name: Print report
+        if: always()
+        run: cat sentinel-lint-report.json
+
+  sentinel-readonly:
+    name: sentinel read-only token and SARIF
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run sentinel-lint
+        id: sentinel
+        uses: draarivpatel-ui/sentinel-lint-action@v1
+        with:
+          path: 'proof-fixtures/changed'
+          severity: warning
+          format: sarif
+          fail-on-findings: 'false'
+      - name: Upload SARIF to code scanning
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ steps.sentinel.outputs.sarif-file }}
+
+  stillfield-changed:
+    name: stillfield changed media
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 2 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, package-manager-cache: false }
+      - uses: draarivpatel-ui/stillfield@v0.4.5
+        with: { fail-on: fail }
+
+  stillfield-pass:
+    name: stillfield clean media
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 2 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, package-manager-cache: false }
+      - uses: draarivpatel-ui/stillfield@v0.4.5
+        with: { paths: 'proof-fixtures/clean/pass.gif', fail-on: fail }
