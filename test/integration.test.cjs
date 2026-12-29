@@ -586,3 +586,20 @@ test("rendered reports use repository paths for directory and file scan inputs",
     { format: "json", file: "evil.mjs" },
   ]);
 });
+
+test('a finding about the whole repository names no file, and a workspace behind a link changes nothing', { skip: SKIP }, async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-link-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const target = path.join(base, 'real', 'services', 'api');
+  fs.mkdirSync(target, { recursive: true });
+  fs.copyFileSync(path.join(VULNERABLE_FIXTURE, 'evil.mjs'), path.join(target, 'evil.mjs'));
+  const workspace = path.join(base, 'link');
+  fs.symlinkSync(path.join(base, 'real'), workspace, 'junction');
+  const { env, outputFile } = makeEnv(workspace, { INPUT_PATH: 'services/api', INPUT_FORMAT: 'text', 'INPUT_FAIL-ON-FINDINGS': 'false' });
+  assert.equal(await run(env), 0);
+  const text = fs.readFileSync(readOutputs(outputFile).get('report-file'), 'utf8');
+  assert.match(text, /repo\/missing-security-policy/);
+  assert.ok(!text.includes('.sentinelrc.json'), text);
+  assert.ok(text.includes('services/api/evil.mjs:6:10'), text);
+  assert.ok(!text.includes('../'), text);
+});

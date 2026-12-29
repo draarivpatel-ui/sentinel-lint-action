@@ -75,21 +75,20 @@ function logFindings(report, reportBasename, options) {
 /** Render finding paths from the workspace root without changing the scanner's JSON report. */
 function reportForRendering(report, workspace, scanPath) {
   const root = fs.statSync(scanPath).isDirectory() ? scanPath : path.dirname(scanPath);
-  const relativeFile = (file) => {
-    const name = typeof file === 'string' && file.length > 0 && file !== '.' ? file : '.sentinelrc.json';
-    return path.relative(workspace, path.resolve(root, name)).split(path.sep).join('/');
-  };
+  // The scan path has its links resolved, so the workspace needs the same.
+  const realWorkspace = fs.realpathSync.native(workspace);
   const relativeEntry = (entry) => {
-    if (!entry || typeof entry !== 'object') return entry;
-    return { ...entry, file: relativeFile(entry.file) };
+    // A finding about the whole repository names no file.
+    if (!entry || typeof entry !== 'object' || typeof entry.file !== 'string' || entry.file === '' || entry.file === '.') return entry;
+    const file = path.relative(realWorkspace, path.resolve(root, entry.file)).split(path.sep).join('/');
+    return { ...entry, file };
   };
   return {
     ...report,
     findings: report.findings.map((finding) => {
       if (!finding || typeof finding !== 'object') return finding;
       return {
-        ...finding,
-        file: relativeFile(finding.file),
+        ...relativeEntry(finding),
         ...(Array.isArray(finding.related) ? { related: finding.related.map(relativeEntry) } : {}),
       };
     }),
