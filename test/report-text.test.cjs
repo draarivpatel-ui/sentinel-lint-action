@@ -10,7 +10,7 @@ const { renderTextReport, readExplainableRules } = require('../src/report-text.c
 
 function reportWith(findings) {
   return {
-    tool: { name: 'sentinel-lint', version: '0.15.0' },
+    tool: { name: 'sentinel-lint', version: '0.20.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 3,
@@ -174,7 +174,7 @@ test('long reports end with urgent places, rule counts, unpinned actions and a n
   assert.ok(overview.includes('otherowner/tool-b@v2'));
   assert.ok(overview.includes('2 places with actions of the owner of this repository'));
   assert.ok(
-    text.trimEnd().endsWith('npx sentinel-lint@0.15.0 explain repo/z-urgent'),
+    text.trimEnd().endsWith('npx sentinel-lint@0.20.0 explain repo/z-urgent'),
     'the overview must end the report with a next command that does not need a prior install',
   );
 
@@ -209,7 +209,7 @@ test('the overview never suggests explain for plugin or unknown rules', () => {
     });
   }
   const unknownText = renderTextReport(reportWith(pluginOnly), {
-    scannerVersion: '0.15.0',
+    scannerVersion: '0.20.0',
     explainableRules: new Set(['actions/unpinned-action']),
   });
   assert.ok(!unknownText.includes('explain plugin/invented-rule'));
@@ -230,10 +230,10 @@ test('the overview never suggests explain for plugin or unknown rules', () => {
     },
   ]);
   const mixedText = renderTextReport(reportWith(mixed), {
-    scannerVersion: '0.15.0',
+    scannerVersion: '0.20.0',
     explainableRules: new Set(['actions/unpinned-action']),
   });
-  assert.ok(mixedText.includes('npx sentinel-lint@0.15.0 explain actions/unpinned-action'));
+  assert.ok(mixedText.includes('npx sentinel-lint@0.20.0 explain actions/unpinned-action'));
   assert.ok(!mixedText.includes('explain plugin/invented-rule'));
 });
 

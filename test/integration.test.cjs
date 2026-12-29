@@ -60,10 +60,10 @@ function readOutputs(outputFile) {
 test('the exact published package installs into an isolated prefix', { skip: SKIP }, async () => {
   const installDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-install-'));
   try {
-    const root = await installSentinelLint({ version: '0.15.0', installDir });
+    const root = await installSentinelLint({ version: '0.20.0', installDir });
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     assert.equal(manifest.name, 'sentinel-lint');
-    assert.equal(manifest.version, '0.15.0');
+    assert.equal(manifest.version, '0.20.0');
     assert.ok(fs.existsSync(path.join(root, 'bin', 'sentinel-lint.mjs')));
   } finally {
     fs.rmSync(installDir, { recursive: true, force: true });
@@ -93,9 +93,18 @@ test('full action run with format sarif produces valid SARIF 2.1.0 and correct o
   assert.equal(sarif.$schema, 'https://json.schemastore.org/sarif-2.1.0.json');
   assert.equal(sarif.runs.length, 1);
   assert.equal(sarif.runs[0].tool.driver.name, 'sentinel-lint');
-  assert.equal(sarif.runs[0].tool.driver.rules.length, 84);
+  assert.equal(sarif.runs[0].tool.driver.rules.length, 97);
   assert.equal(sarif.runs[0].invocations[0].executionSuccessful, true);
   assert.equal(sarif.runs[0].results.length, count);
+  const ruleIds = new Set(sarif.runs[0].results.map((entry) => entry.ruleId));
+  for (const ruleId of [
+    'actions/unpinned-docker-action',
+    'container/compose-mutable-image',
+    'container/mutable-copy-image',
+    'repo/python-jinja-autoescape-false',
+  ]) {
+    assert.ok(ruleIds.has(ruleId), `the 0.20.0 fixture must produce ${ruleId}`);
+  }
   for (const result of sarif.runs[0].results) {
     assert.equal(typeof result.ruleId, 'string');
     assert.ok(Array.isArray(result.locations));
@@ -149,7 +158,7 @@ test('project-only inputs are warnings with notes and severity error stays green
   });
 
   const code = await run(env);
-  assert.equal(code, 0, 'the warning of sentinel-lint 0.15.0 is below the error threshold');
+  assert.equal(code, 0, 'the warning of sentinel-lint 0.20.0 is below the error threshold');
 
   const outputs = readOutputs(outputFile);
   const sarif = JSON.parse(fs.readFileSync(outputs.get('sarif-file'), 'utf8'));
@@ -191,7 +200,7 @@ test('hostile action text stays copyable in a real text overview and SARIF repor
   assert.equal(await run(textRun.env), 0);
   const text = fs.readFileSync(readOutputs(textRun.outputFile).get('report-file'), 'utf8');
   assert.ok(text.includes('Findings by rule:'), 'the invented workflow must produce a long report overview');
-  assert.match(text, /npx sentinel-lint@0\.15\.0 explain [a-z0-9/-]+/, 'the installed rule reference must select a real explain command');
+  assert.match(text, /npx sentinel-lint@0\.20\.0 explain [a-z0-9/-]+/, 'the installed rule reference must select a real explain command');
   assert.ok(text.includes('::add-mask::'));
   assert.ok(text.includes('::set-output'));
   assert.ok(text.includes('<img src=x>'));
@@ -400,7 +409,7 @@ test('converted SARIF matches the native scanner SARIF in result count and rule 
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
 
   const installDir = path.join(workspace, 'install');
-  const root = await installSentinelLint({ version: '0.15.0', installDir });
+  const root = await installSentinelLint({ version: '0.20.0', installDir });
   const bin = path.join(root, 'bin', 'sentinel-lint.mjs');
   const target = path.join(workspace, 'target');
 
