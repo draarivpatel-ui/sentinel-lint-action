@@ -24,7 +24,7 @@ straight into GitHub code scanning.
 ## Choosing an action
 
 The scanner repository also publishes its own composite action as
-`uses: draarivpatel-ui/sentinel-lint@v0.19.0`, documented in
+`uses: draarivpatel-ui/sentinel-lint@v0.20.0`, documented in
 `docs/GITHUB_ACTION.md` there. Use the scanner's action for its native
 inputs, step summaries and baseline support; use this action when you want
 this repository's independently pinned scanner install, simple
@@ -76,7 +76,7 @@ private repositories and is good practice everywhere.
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `version` | `0.15.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
+| `version` | `0.20.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
 | `path` | `.` | Existing directory or file to scan, relative to the workspace root. Paths resolving outside the real workspace, including through symlinks, are rejected. |
 | `severity` | `warning` | Minimum severity that fails the step: `info`, `warning`, `error` or `critical`. These are the exact severities of the sentinel-lint CLI. |
 | `format` | `sarif` | Report format written into the workspace: `text`, `json` or `sarif`. |
@@ -115,9 +115,9 @@ renders the requested report from it in pure zero-dependency Node.js:
   the installed rule reference, it ends with the matching
   `npx sentinel-lint@<version> explain <rule>` command.
 
-## Finding notes and the severity change in 0.15.0
+## Finding notes and updating the scanner
 
-A finding can now carry a `note` that explains how the scanner judged its
+A finding can carry a `note` that explains how the scanner judged its
 context. The note is still data from the scan and can name files of the
 scanned repository, so every rendered form treats it like the message:
 
@@ -133,38 +133,29 @@ scanned repository, so every rendered form treats it like the message:
   still contain only the rule id, line number and safe file path, never the
   message, note, evidence or file content.
 
-sentinel-lint 0.15.0 lowers findings of `actions/script-injection`,
-`actions/env-file-injection` and `actions/expression-dataflow` to `warning`
-when only the project itself can set the input and every expression, variable
-and command output in the whole script of the step is known as well
-([who can write an input](https://github.com/draarivpatel-ui/sentinel-lint/blob/v0.15.0/docs/rules.md#who-can-write-an-input)).
-The scanner's own action calls the error threshold
-`fail-on: high`; this action spells the same gate as `severity: error` with
-`fail-on-findings: 'true'`. Those steps can now pass where they failed
-before. Inputs that can only be true, false or a number are no longer
-reported by `actions/script-injection`, `actions/github-script-injection` and
-`actions/env-file-injection`. A last stage `FROM scratch` image that only takes
-files is now `info` for `container/missing-non-root-user`, unless it adds an
-archive. Either change can turn a step with the default `severity: warning`
-from red to green. To keep the old severity for direct shell interpolation, put this in
-`.sentinelrc.json` at the scan root:
+The scanner's own action calls the error threshold `fail-on: high`; this
+action spells the same gate as `severity: error` with
+`fail-on-findings: 'true'`.
 
-```json
-{
-  "rules": {
-    "actions/script-injection": "critical"
-  }
-}
-```
+Versions 0.16.0 to 0.20.0 add 13 built-in rules, for a total of 97. They
+also follow untrusted text through step outputs, job outputs and
+`$GITHUB_ENV`, read more files before the file limit, and lower some fixed
+test-only `eval` and HTML sink findings from error to warning. Before
+updating, expect both directions:
 
-Add `"actions/env-file-injection": "critical"` or
-`"actions/expression-dataflow": "error"` when those rules need their old
-severity too. Versions 0.14.0 to 0.15.0 also add Terraform and Python rules
-and follow untrusted text further through shell scripts, PowerShell and cmd,
-so updating can make a green check fail with new findings. The complete
-[scanner changelog](https://github.com/draarivpatel-ui/sentinel-lint/blob/main/CHANGELOG.md)
-lists many more data-flow additions and false-alarm fixes that can move a
-step in either direction.
+- A green step can turn red because new Terraform, Python, container and
+  Docker action rules find problems that 0.15.0 did not check, because
+  workflow output and environment data flow finds more script injection, or
+  because files beyond the old 20,000 file limit are now scanned. The new
+  memory and report-size limits can also make a very large scan incomplete,
+  and an incomplete scan fails by default.
+- A red step can turn green where wider shell, PowerShell, cmd, token and
+  HTML reading removes false alarms, where a fixed test-only `eval` or HTML
+  sink finding is now a warning while `severity` is `error`, or where a
+  repository between the old and new file limits is now scanned completely.
+
+The complete [scanner changelog](https://github.com/draarivpatel-ui/sentinel-lint/blob/v0.20.0/CHANGELOG.md)
+lists the exact rules, data-flow additions and false-alarm fixes.
 
 ## Incomplete scans
 
@@ -219,8 +210,9 @@ are built defensively:
 - `owner/name` and the pull request number come from `GITHUB_REPOSITORY` and
   the event file and are checked by pattern; links are left out when they do
   not fit, and on any server other than `github.com`.
-- Findings are ordered by severity, then file and line. At most 50 findings
-  are listed. Whenever the whole list does not fit, one line counts the rest
+- Findings are ordered by severity, then file and line. Incomplete scan
+  reasons are listed above the table. At most 50 findings are listed.
+  Whenever the whole list does not fit, one line counts the rest
   and tables below count findings by rule and the actions that are not
   pinned. Scan-controlled text in every table is capped and escaped, and the
   finished summary is measured as UTF-8 bytes so it stays far under GitHub's
@@ -230,7 +222,7 @@ are built defensively:
 ## What sentinel-lint scans for
 
 `sentinel-lint` is a plugin-first, zero-dependency security policy linter.
-Its 84 built-in rules cover GitHub Actions workflow risks such as
+Its 97 built-in rules cover GitHub Actions workflow risks such as
 `pull_request_target` checkouts of untrusted code and script injection
 through untrusted context interpolation, AI-agent instruction risks, MCP
 configuration weaknesses, Dockerfiles and Compose files, Kubernetes manifests
@@ -254,10 +246,10 @@ the full rule list.
 ```yaml
 - uses: draarivpatel-ui/sentinel-lint-action@v1
   with:
-    version: 0.15.0
+    version: 0.20.0
 ```
 
-The version must be exact semver. An input such as `latest`, `^0.15.0` or any
+The version must be exact semver. An input such as `latest`, `^0.20.0` or any
 string with shell metacharacters fails validation before the download starts. An
 explicit older version such as `0.2.0` still works when a migration needs it.
 

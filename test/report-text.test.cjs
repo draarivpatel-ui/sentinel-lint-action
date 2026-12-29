@@ -10,7 +10,7 @@ const { renderTextReport, readExplainableRules } = require('../src/report-text.c
 
 function reportWith(findings) {
   return {
-    tool: { name: 'sentinel-lint', version: '0.15.0' },
+    tool: { name: 'sentinel-lint', version: '0.20.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 3,
@@ -147,7 +147,7 @@ test('long reports end with urgent places, rule counts, unpinned actions and a n
       docsUrl: null,
     });
   }
-  for (const spec of ['octocat/tool-a@v1', 'octocat/tool-b@v2', 'octocat/hello-world/tools/x@main']) {
+  for (const spec of ['octocat/tool-a@v1', 'otherowner/tool-b@v2', 'octocat/hello-world/tools/x@main']) {
     findings.push({
       ruleId: 'actions/unpinned-action',
       severity: 'warning',
@@ -169,11 +169,12 @@ test('long reports end with urgent places, rule counts, unpinned actions and a n
   assert.ok(text.includes('Findings by rule:'));
   assert.match(text, /CRITICAL\s+2\s+repo\/z-urgent/);
   assert.match(text, /WARNING\s+3\s+actions\/unpinned-action, by action:/);
-  assert.ok(text.includes('octocat/tool-a@v1'));
-  assert.ok(text.includes('octocat/tool-b@v2'));
-  assert.ok(text.includes('1 place with actions of this repository itself'));
+  const overview = text.slice(text.indexOf('Findings by rule:'));
+  assert.ok(!overview.includes('octocat/tool-a@v1'), 'an action of the repository owner is not a third-party row');
+  assert.ok(overview.includes('otherowner/tool-b@v2'));
+  assert.ok(overview.includes('2 places with actions of the owner of this repository'));
   assert.ok(
-    text.trimEnd().endsWith('npx sentinel-lint@0.15.0 explain repo/z-urgent'),
+    text.trimEnd().endsWith('npx sentinel-lint@0.20.0 explain repo/z-urgent'),
     'the overview must end the report with a next command that does not need a prior install',
   );
 
@@ -208,7 +209,7 @@ test('the overview never suggests explain for plugin or unknown rules', () => {
     });
   }
   const unknownText = renderTextReport(reportWith(pluginOnly), {
-    scannerVersion: '0.15.0',
+    scannerVersion: '0.20.0',
     explainableRules: new Set(['actions/unpinned-action']),
   });
   assert.ok(!unknownText.includes('explain plugin/invented-rule'));
@@ -229,10 +230,10 @@ test('the overview never suggests explain for plugin or unknown rules', () => {
     },
   ]);
   const mixedText = renderTextReport(reportWith(mixed), {
-    scannerVersion: '0.15.0',
+    scannerVersion: '0.20.0',
     explainableRules: new Set(['actions/unpinned-action']),
   });
-  assert.ok(mixedText.includes('npx sentinel-lint@0.15.0 explain actions/unpinned-action'));
+  assert.ok(mixedText.includes('npx sentinel-lint@0.20.0 explain actions/unpinned-action'));
   assert.ok(!mixedText.includes('explain plugin/invented-rule'));
 });
 
@@ -290,7 +291,7 @@ test('readExplainableRules reads rule headings from the installed package docume
 
 test('incomplete reasons and diagnostics render without duplicating the incomplete reason', () => {
   const report = reportWith([]);
-  const reason = { code: 'file-limit', message: 'stopped after 1 files; 2 files were not read' };
+  const reason = { code: 'finding-limit', ruleId: 'container/mutable-copy-image', message: 'Dockerfile: only the first 100 findings of a rule are listed for this file' };
   report.summary.complete = false;
   report.incomplete = [reason];
   report.diagnostics = [reason, { code: 'yaml-syntax', ruleId: 'k8s/privileged-container', message: 'the rest was still read' }];
@@ -298,10 +299,10 @@ test('incomplete reasons and diagnostics render without duplicating the incomple
   const text = renderTextReport(report);
 
   assert.ok(text.includes('incomplete scan: 1 part could not be checked'));
-  assert.ok(text.includes('file-limit: stopped after 1 files'));
+  assert.ok(text.includes('finding-limit (container/mutable-copy-image): Dockerfile: only the first 100 findings'));
   assert.ok(text.includes('diagnostics: 1'));
   assert.ok(text.includes('yaml-syntax (k8s/privileged-container): the rest was still read'));
-  assert.equal(text.match(/file-limit: stopped/g).length, 1);
+  assert.equal(text.match(/finding-limit \(container\/mutable-copy-image\): Dockerfile/g).length, 1);
 });
 
 test('rendering is deterministic and ordered by severity', () => {

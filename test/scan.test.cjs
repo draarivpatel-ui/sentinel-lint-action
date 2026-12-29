@@ -17,7 +17,7 @@ const {
 function reportWithIncomplete() {
   const reason = { code: 'file-limit', message: 'stopped after 1 files; 2 files were not read' };
   return {
-    tool: { name: 'sentinel-lint', version: '0.15.0' },
+    tool: { name: 'sentinel-lint', version: '0.20.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 1,
@@ -100,6 +100,10 @@ test('incomplete scan descriptions name the reasons', () => {
   const text = describeIncomplete(report.incomplete);
   assert.match(text, /scan incomplete: 1 part could not be checked/);
   assert.match(text, /file-limit: stopped after 1 files/);
+  const ruled = describeIncomplete([
+    { code: 'finding-limit', ruleId: 'container/mutable-copy-image', message: 'Dockerfile: only the first 100 findings are listed' },
+  ]);
+  assert.match(ruled, /finding-limit \(container\/mutable-copy-image\): Dockerfile/);
   assert.match(describeIncomplete([]), /did not name a reason/);
 
   const hostile = describeIncomplete([

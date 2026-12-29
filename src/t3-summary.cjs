@@ -382,7 +382,7 @@ function renderRuleTables(open, target) {
     }
     const hidden = rule.actions.length - 5;
     if (hidden > 0) actionRows.push(`| ${hidden} more actions |  |`);
-    if (rule.ownPlaces > 0) actionRows.push(`| actions of this repository itself | ${rule.ownPlaces} |`);
+    if (rule.ownPlaces > 0) actionRows.push(`| actions of the owner of this repository | ${rule.ownPlaces} |`);
   }
   if (actionRows.length > 0) lines.push('', '| Action that is not pinned | Places |', '| --- | --- |', ...actionRows);
   return lines;
@@ -427,6 +427,19 @@ function renderJobSummary(report, target) {
         ? 'The scan was incomplete: at least one part could not be checked.'
         : `The scan was incomplete: ${incomplete.length} ${incomplete.length === 1 ? 'part' : 'parts'} could not be checked.`,
     );
+    for (const reason of incomplete.slice(0, 10)) {
+      const code = escapeSummaryText(
+        truncateText(typeof reason.code === 'string' && reason.code.length > 0 ? reason.code : 'unknown', 80),
+      );
+      const ruleId = escapeSummaryText(
+        truncateText(typeof reason.ruleId === 'string' ? reason.ruleId : '', RULE_DISPLAY_MAX),
+      );
+      const message = escapeSummaryText(
+        truncateText(typeof reason.message === 'string' ? reason.message : 'no detail supplied', MESSAGE_DISPLAY_MAX),
+      );
+      lines.push(`- ${code}${ruleId === '' ? '' : ` (${ruleId})`}: ${message}`);
+    }
+    if (incomplete.length > 10) lines.push(`- ${incomplete.length - 10} more incomplete scan reasons.`);
   }
 
   let listed = 0;

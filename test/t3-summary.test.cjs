@@ -55,7 +55,7 @@ function finding(overrides = {}) {
 
 function reportWith(findings, overrides = {}) {
   return {
-    tool: { name: 'sentinel-lint', version: '0.15.0' },
+    tool: { name: 'sentinel-lint', version: '0.20.0' },
     reportVersion: 1,
     summary: {
       filesScanned: 3,
@@ -407,7 +407,7 @@ test('renderJobSummary caps the listing at 50 findings and counts the rest', () 
 });
 
 test('long action names are capped in the unpinned action table', () => {
-  const longName = `octocat/${'a'.repeat(1000)}@main`;
+  const longName = `otherowner/${'a'.repeat(1000)}@main`;
   const findings = [];
   for (let index = 0; index < 50; index += 1) {
     findings.push(finding({ ruleId: 'repo/info-rule', severity: 'info', file: `file-${index}.mjs`, line: index + 1 }));
@@ -434,7 +434,7 @@ test('a truncated summary puts severe findings first and adds rule and action co
   for (let index = 0; index < 49; index += 1) {
     findings.push(finding({ ruleId: 'repo/info-rule', severity: 'info', file: `file-${index}.mjs`, line: index + 1 }));
   }
-  for (const spec of ['octocat/tool-a@v1', 'octocat/tool-b@v2', 'octocat/hello-world/tools/x@main']) {
+  for (const spec of ['octocat/tool-a@v1', 'otherowner/tool-b@v2', 'octocat/hello-world/tools/x@main']) {
     findings.push(
       finding({
         ruleId: 'actions/unpinned-action',
@@ -457,9 +457,10 @@ test('a truncated summary puts severe findings first and adds rule and action co
   assert.ok(summary.includes('| critical | actions/unpinned-action | 3 |'));
   assert.ok(summary.includes('| info | repo/info-rule | 49 |'));
   assert.ok(summary.includes('| Action that is not pinned | Places |'));
-  assert.ok(summary.includes('octocat/tool-a'));
-  assert.ok(summary.includes('octocat/tool-b'));
-  assert.ok(summary.includes('| actions of this repository itself | 1 |'));
+  const actionTable = summary.slice(summary.indexOf('| Action that is not pinned | Places |'));
+  assert.ok(!actionTable.includes('octocat/tool-a'), 'an action of the repository owner is not a third-party row');
+  assert.ok(actionTable.includes('otherowner/tool-b'));
+  assert.ok(actionTable.includes('| actions of the owner of this repository | 2 |'));
 });
 
 test('renderJobSummary stays far under the GitHub summary size limit', () => {
@@ -511,11 +512,14 @@ test('renderJobSummary notes incomplete scans and handles empty reports', () => 
   const incomplete = renderJobSummary(
     reportWith([finding()], {
       summary: { filesScanned: 1, findings: 1, complete: false },
-      incomplete: [{ code: 'file-limit', message: 'stopped early' }],
+      incomplete: [{ code: 'finding-limit', ruleId: 'container/mutable-copy-image', message: 'Dockerfile: stopped early' }],
     }),
     REPO_TARGET,
   );
   assert.match(incomplete, /incomplete/i);
+  assert.ok(incomplete.includes('finding-limit'), 'the summary names the incomplete reason code');
+  assert.ok(incomplete.includes('container/mutable-copy-image'), 'the summary names the rule behind the reason');
+  assert.ok(incomplete.includes('Dockerfile'), 'the summary names the incomplete detail');
 
   const empty = renderJobSummary(reportWith([]), REPO_TARGET);
   assert.ok(empty.includes('No findings'));
@@ -710,7 +714,7 @@ function makeMainEnv(workspace, overrides = {}) {
   return {
     GITHUB_WORKSPACE: workspace,
     GITHUB_OUTPUT: path.join(workspace, 'github-output.txt'),
-    INPUT_VERSION: '0.15.0',
+    INPUT_VERSION: '0.20.0',
     INPUT_PATH: 'target',
     INPUT_SEVERITY: 'critical',
     INPUT_FORMAT: 'sarif',

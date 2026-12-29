@@ -42,7 +42,19 @@ if (scanComplete !== 'true') {
     } else if (!Array.isArray(sarif.runs[0].results) || sarif.runs[0].results.length !== count) {
       fail(`sarif results length does not match findings-count ${count}`);
     } else {
-      process.stdout.write(`self-test verified: ${count} findings in valid SARIF 2.1.0 output\n`);
+      const ruleIds = new Set(sarif.runs[0].results.map((entry) => entry.ruleId));
+      const required = [
+        'actions/unpinned-docker-action',
+        'container/compose-mutable-image',
+        'container/mutable-copy-image',
+        'repo/python-jinja-autoescape-false',
+      ];
+      const missing = required.filter((ruleId) => !ruleIds.has(ruleId));
+      if (missing.length > 0) {
+        fail(`SARIF is missing the scanner 0.20.0 rules: ${missing.join(', ')}`);
+      } else {
+        process.stdout.write(`self-test verified: ${count} findings in valid SARIF 2.1.0 output, including the scanner 0.20.0 rules\n`);
+      }
     }
   }
 }
