@@ -234,12 +234,22 @@ test('a red step names the findings in the log, whatever the report format is', 
   assert.ok(!log.includes('##[error]'));
 });
 
-test('a very long report is shortened in the log to what to fix first', async (t) => {
-  const findings = Array.from({ length: 200 }, (_, index) => ({ ...warningFinding(), line: index + 1 }));
-  const { log } = await runAndCapture(t, report({ findings }), SCAN_EXIT.findings);
-  assert.ok(log.split('\n').length < 60);
-  assert.match(log, /200 {2}actions\/missing-permissions/);
-  assert.match(log, /The whole list is in sentinel-lint\.sarif/);
+test('a very long report has one line for each finding in the log, the worst first', async (t) => {
+  const many = (length) => Array.from({ length }, (_, index) => ({ ...warningFinding(), line: index + 1 }));
+  const error = { ...warningFinding(), severity: 'error', line: 999 };
+  const places = (log) => log.match(/^(?:warning|error) {2}actions\/missing-permissions {2}\.github\/workflows\/ci\.yml:\d+:1$/gm);
+
+  const all = await runAndCapture(t, report({ findings: [...many(120), error] }), SCAN_EXIT.findings);
+  assert.equal(places(all.log).length, 121);
+  assert.match(places(all.log)[0], /^error .*:999:1$/);
+  assert.match(all.log, /::error::.*the log above lists them$/m);
+
+  const { log } = await runAndCapture(t, report({ findings: [...many(230), error] }), SCAN_EXIT.findings);
+  assert.equal(places(log).length, 200);
+  assert.match(places(log)[0], /^error .*:999:1$/);
+  assert.match(log, /^31 more in sentinel-lint\.sarif$/m);
+  assert.match(log, /231 {2}actions\/missing-permissions|230 more as warning/);
+  assert.match(log, /::error::.*the log above lists the worst 200 of them, and sentinel-lint\.sarif has all$/m);
 });
 
 test('a scan without findings adds no list to the log', async (t) => {

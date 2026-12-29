@@ -28,8 +28,9 @@ const {
 } = require('./scan.cjs');
 const { ReportError, jsonReportToSarif, serializeSarif } = require('./sarif.cjs');
 const { renderTextReport, readExplainableRules } = require('./report-text.cjs');
-const { openFindings, renderOverviewLines } = require('./overview.cjs');
+const { locationFor, openFindings, renderOverviewLines, worstFirst } = require('./overview.cjs');
 const { writeJobSummary } = require('./t3-summary.cjs');
+const { singleLine } = require('./text.cjs');
 const { info, error, notice, warning, writeOutput } = require('./output.cjs');
 
 const REPORT_BASENAMES = Object.freeze({
@@ -40,23 +41,35 @@ const REPORT_BASENAMES = Object.freeze({
 
 // A longer list hides the end of the log, where a person looks first.
 const MAX_LOG_LINES = 300;
+const MAX_LOG_FINDINGS = 200;
 
 /**
  * Print the findings into the log. The report file is gone with the runner
  * unless a later step keeps it, so a red step has to say itself what it found.
  * The lines hold text of the scanned repository, so the runner is told to read
- * no commands until the random token comes.
+ * no commands until the random token comes. A long report gets one line for
+ * each finding, the worst first.
+ * @returns {string} what the log holds, for the last message of the step
  */
 function logFindings(report, reportBasename, options) {
+  let said = 'the log above lists them';
   let lines = renderTextReport(report, options).trimEnd().split('\n');
   if (lines.length > MAX_LOG_LINES) {
-    lines = renderOverviewLines(openFindings(report.findings), options);
-    lines.push('', `The whole list is in ${reportBasename}.`);
+    const findings = worstFirst(openFindings(report.findings));
+    lines = findings
+      .slice(0, MAX_LOG_FINDINGS)
+      .map((finding) => `${singleLine(finding.severity)}  ${singleLine(finding.ruleId)}  ${locationFor(finding)}`);
+    if (findings.length > MAX_LOG_FINDINGS) {
+      lines.push(`${findings.length - MAX_LOG_FINDINGS} more in ${reportBasename}`);
+      said = `the log above lists the worst ${MAX_LOG_FINDINGS} of them, and ${reportBasename} has all`;
+    }
+    lines.push('', ...renderOverviewLines(findings, options), '', `What each finding means is in ${reportBasename}.`);
   }
   const token = randomUUID();
   process.stdout.write(`::stop-commands::${token}\n`);
   for (const line of lines) info(line);
   process.stdout.write(`::${token}::\n`);
+  return said;
 }
 
 /**
@@ -185,7 +198,7 @@ async function run(env) {
         `report written to ${reportBasename}`,
     );
 
-    if (count > 0) logFindings(scan.report, reportBasename, textOptions);
+    const said = count > 0 ? logFindings(scan.report, reportBasename, textOptions) : `see ${reportBasename}`;
 
     if (inputs.t3CodeLinks) {
       try {
@@ -206,7 +219,7 @@ async function run(env) {
     if (scan.exitCode === SCAN_EXIT.findings) {
       error(
         `sentinel-lint found findings at or above the "${inputs.severity}" severity threshold; ` +
-          'the log above lists them',
+          said,
       );
       failed = true;
     }
