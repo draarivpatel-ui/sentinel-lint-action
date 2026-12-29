@@ -72,6 +72,30 @@ function logFindings(report, reportBasename, options) {
   return said;
 }
 
+/** Render finding paths from the workspace root without changing the scanner's JSON report. */
+function reportForRendering(report, workspace, scanPath) {
+  const root = fs.statSync(scanPath).isDirectory() ? scanPath : path.dirname(scanPath);
+  const relativeFile = (file) => {
+    const name = typeof file === 'string' && file.length > 0 && file !== '.' ? file : '.sentinelrc.json';
+    return path.relative(workspace, path.resolve(root, name)).split(path.sep).join('/');
+  };
+  const relativeEntry = (entry) => {
+    if (!entry || typeof entry !== 'object') return entry;
+    return { ...entry, file: relativeFile(entry.file) };
+  };
+  return {
+    ...report,
+    findings: report.findings.map((finding) => {
+      if (!finding || typeof finding !== 'object') return finding;
+      return {
+        ...finding,
+        file: relativeFile(finding.file),
+        ...(Array.isArray(finding.related) ? { related: finding.related.map(relativeEntry) } : {}),
+      };
+    }),
+  };
+}
+
 /**
  * Run the action. Resolves with the process exit code.
  * @param {object} env usually process.env
@@ -157,6 +181,7 @@ async function run(env) {
     const incomplete = incompleteReasons(scan.report);
     const complete = scanIsComplete(scan.report, scan.exitCode);
 
+    const renderReport = reportForRendering(scan.report, workspace, scanPath);
     const textOptions = {
       repository: env.GITHUB_REPOSITORY,
       scannerVersion: inputs.version,
@@ -169,7 +194,7 @@ async function run(env) {
     } else if (inputs.format === 'sarif') {
       let sarifText;
       try {
-        sarifText = serializeSarif(jsonReportToSarif(scan.report));
+        sarifText = serializeSarif(jsonReportToSarif(renderReport));
       } catch (err) {
         if (err instanceof ReportError) {
           error(`could not convert the scan report to SARIF: ${err.message}`);
@@ -181,7 +206,7 @@ async function run(env) {
     } else {
       fs.writeFileSync(
         reportFile,
-        renderTextReport(scan.report, textOptions),
+        renderTextReport(renderReport, textOptions),
         'utf8',
       );
     }
@@ -198,11 +223,11 @@ async function run(env) {
         `report written to ${reportBasename}`,
     );
 
-    const said = count > 0 ? logFindings(scan.report, reportBasename, textOptions) : `see ${reportBasename}`;
+    const said = count > 0 ? logFindings(renderReport, reportBasename, textOptions) : `see ${reportBasename}`;
 
     if (inputs.t3CodeLinks) {
       try {
-        if (writeJobSummary(env, scan.report)) {
+        if (writeJobSummary(env, renderReport)) {
           info('sentinel-lint-action: job summary written with Open in T3 Code draft links');
         }
       } catch (err) {

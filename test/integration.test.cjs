@@ -166,7 +166,7 @@ test('project-only inputs are warnings with notes and severity error stays green
   assert.ok(prompts.length >= 1);
   for (const prompt of prompts) {
     assert.ok(!prompt.includes('write access'), 'a note must not enter a T3 draft prompt');
-    assert.ok(prompt.includes('in the file ".github/workflows/dispatch.yml"'), 'the safe repository path must stay in a T3 draft prompt');
+    assert.ok(prompt.includes('in the file "target/.github/workflows/dispatch.yml"'), 'the safe repository path must stay in a T3 draft prompt');
   }
 });
 
@@ -361,12 +361,12 @@ test('real related evidence and correlation categories survive the SARIF convers
   assert.ok(Array.isArray(chain.relatedLocations) && chain.relatedLocations.length >= 2);
   assert.ok(
     chain.relatedLocations.some(
-      (entry) => entry.physicalLocation.artifactLocation.uri === 'CLAUDE.md' && entry.properties.kind === 'agent/remote-shell',
+      (entry) => entry.physicalLocation.artifactLocation.uri === 'target/CLAUDE.md' && entry.properties.kind === 'agent/remote-shell',
     ),
   );
   assert.ok(
     chain.relatedLocations.some(
-      (entry) => entry.physicalLocation.artifactLocation.uri === '.github/workflows/ci.yml' &&
+      (entry) => entry.physicalLocation.artifactLocation.uri === 'target/.github/workflows/ci.yml' &&
         entry.properties.kind === 'workflow/write-all-permissions',
     ),
   );
@@ -526,4 +526,63 @@ test('without t3-code-links no job summary is written even when GITHUB_STEP_SUMM
   assert.ok(!fs.existsSync(summaryFile), 'no summary file may appear without the input');
   const outputs = readOutputs(outputFile);
   assert.ok(Number(outputs.get('findings-count')) >= 1);
+});
+
+test("rendered reports use repository paths for directory and file scan inputs", { skip: SKIP }, async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "sla-it-render-paths-"));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const target = path.join(workspace, "services", "api");
+  fs.mkdirSync(target, { recursive: true });
+  fs.copyFileSync(path.join(VULNERABLE_FIXTURE, "evil.mjs"), path.join(target, "evil.mjs"));
+  fs.copyFileSync(path.join(PROJECT_INPUT_FIXTURE, "SECURITY.md"), path.join(target, "SECURITY.md"));
+  const summaryFile = path.join(workspace, "summary.md");
+  const actual = [];
+  for (const inputPath of ["services/api", "services/api/evil.mjs"]) {
+    fs.writeFileSync(summaryFile, "");
+    const sarifRun = makeEnv(workspace, {
+      INPUT_PATH: inputPath,
+      INPUT_FORMAT: "sarif",
+      "INPUT_FAIL-ON-FINDINGS": "false",
+      "INPUT_T3-CODE-LINKS": "true",
+      GITHUB_STEP_SUMMARY: summaryFile,
+      GITHUB_REPOSITORY: "octocat/hello-world",
+      GITHUB_EVENT_NAME: "push",
+    });
+    assert.equal(await run(sarifRun.env), 0);
+    const sarif = JSON.parse(fs.readFileSync(readOutputs(sarifRun.outputFile).get("sarif-file"), "utf8"));
+    const finding = sarif.runs[0].results.find((entry) => entry.ruleId === "repo/child-process-injection");
+    const summary = fs.readFileSync(summaryFile, "utf8");
+    const prompts = [...summary.matchAll(/prompt=([^&)]+)/g)].map((match) => decodeURIComponent(match[1]));
+    actual.push({
+      inputPath,
+      format: "sarif",
+      uri: finding.locations[0].physicalLocation.artifactLocation.uri,
+      line: finding.locations[0].physicalLocation.region.startLine,
+      summaryLocation: summary.includes("services/api/evil&#46;mjs&#58;6&#58;10"),
+      promptPath: prompts.some((prompt) => prompt.includes('in the file "services/api/evil.mjs"')),
+    });
+    const textRun = makeEnv(workspace, {
+      INPUT_PATH: inputPath,
+      INPUT_FORMAT: "text",
+      "INPUT_FAIL-ON-FINDINGS": "false",
+    });
+    assert.equal(await run(textRun.env), 0);
+    const text = fs.readFileSync(readOutputs(textRun.outputFile).get("report-file"), "utf8");
+    actual.push({ inputPath, format: "text", fullPath: text.includes("services/api/evil.mjs:6:10") });
+  }
+  const jsonRun = makeEnv(workspace, {
+    INPUT_PATH: "services/api",
+    INPUT_FORMAT: "json",
+    "INPUT_FAIL-ON-FINDINGS": "false",
+  });
+  assert.equal(await run(jsonRun.env), 0);
+  const json = JSON.parse(fs.readFileSync(readOutputs(jsonRun.outputFile).get("report-file"), "utf8"));
+  actual.push({ format: "json", file: json.findings[0].file });
+  assert.deepEqual(actual, [
+    { inputPath: "services/api", format: "sarif", uri: "services/api/evil.mjs", line: 6, summaryLocation: true, promptPath: true },
+    { inputPath: "services/api", format: "text", fullPath: true },
+    { inputPath: "services/api/evil.mjs", format: "sarif", uri: "services/api/evil.mjs", line: 6, summaryLocation: true, promptPath: true },
+    { inputPath: "services/api/evil.mjs", format: "text", fullPath: true },
+    { format: "json", file: "evil.mjs" },
+  ]);
 });
