@@ -72,9 +72,24 @@ function logFindings(report, reportBasename, options) {
   return said;
 }
 
-/** Render finding paths from the workspace root without changing the scanner's JSON report. */
+/**
+ * The folder that the scanner names files from: the scanned one, and for .github or
+ * anything in it the folder around .github. The same rule as in its src/walk.mjs.
+ */
+function reportFolder(scanPath) {
+  const own = fs.statSync(scanPath).isDirectory() ? scanPath : path.dirname(scanPath);
+  const segments = own.split(path.sep);
+  const index = segments.lastIndexOf('.github');
+  if (index <= 0) return own;
+  const github = segments.slice(0, index + 1).join(path.sep);
+  if (fs.existsSync(path.join(github, '.git')) || fs.existsSync(path.join(github, '.github'))) return own;
+  return segments.slice(0, index).join(path.sep) || path.sep;
+}
+
+/** A copy of the report whose findings name each file from the root of the workspace. */
 function reportForRendering(report, workspace, scanPath) {
-  const root = fs.statSync(scanPath).isDirectory() ? scanPath : path.dirname(scanPath);
+  if (!report || !Array.isArray(report.findings)) return report;
+  const root = reportFolder(scanPath);
   // The scan path has its links resolved, so the workspace needs the same.
   const realWorkspace = fs.realpathSync.native(workspace);
   const relativeEntry = (entry) => {

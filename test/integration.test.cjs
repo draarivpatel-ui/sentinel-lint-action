@@ -603,3 +603,22 @@ test('a finding about the whole repository names no file, and a workspace behind
   assert.ok(text.includes('services/api/evil.mjs:6:10'), text);
   assert.ok(!text.includes('../'), text);
 });
+
+test('a scan of .github or a part of it keeps the names that the scanner gives', { skip: SKIP }, async (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sla-it-github-'));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  for (const base of ['', 'nested/']) {
+    fs.mkdirSync(path.join(workspace, base, '.github', 'workflows'), { recursive: true });
+    fs.writeFileSync(
+      path.join(workspace, base, '.github', 'workflows', 'ci.yml'),
+      'on: push\npermissions: write-all\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hello\n',
+    );
+    for (const inputPath of ['.github', '.github/workflows', '.github/workflows/ci.yml']) {
+      const { env, outputFile } = makeEnv(workspace, { INPUT_PATH: base + inputPath, 'INPUT_FAIL-ON-FINDINGS': 'false' });
+      assert.equal(await run(env), 0);
+      const sarif = JSON.parse(fs.readFileSync(readOutputs(outputFile).get('sarif-file'), 'utf8'));
+      const finding = sarif.runs[0].results.find((entry) => entry.ruleId === 'actions/write-all-permissions');
+      assert.equal(finding.locations[0].physicalLocation.artifactLocation.uri, `${base}.github/workflows/ci.yml`, base + inputPath);
+    }
+  }
+});
