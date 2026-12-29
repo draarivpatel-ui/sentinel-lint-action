@@ -10,6 +10,7 @@
  * step when findings reach the fail threshold or the scan is incomplete.
  */
 
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -27,6 +28,7 @@ const {
 } = require('./scan.cjs');
 const { ReportError, jsonReportToSarif, serializeSarif } = require('./sarif.cjs');
 const { renderTextReport, readExplainableRules } = require('./report-text.cjs');
+const { openFindings, renderOverviewLines } = require('./overview.cjs');
 const { writeJobSummary } = require('./t3-summary.cjs');
 const { info, error, notice, warning, writeOutput } = require('./output.cjs');
 
@@ -35,6 +37,27 @@ const REPORT_BASENAMES = Object.freeze({
   json: 'sentinel-lint-report.json',
   sarif: 'sentinel-lint.sarif',
 });
+
+// A longer list hides the end of the log, where a person looks first.
+const MAX_LOG_LINES = 300;
+
+/**
+ * Print the findings into the log. The report file is gone with the runner
+ * unless a later step keeps it, so a red step has to say itself what it found.
+ * The lines hold text of the scanned repository, so the runner is told to read
+ * no commands until the random token comes.
+ */
+function logFindings(report, reportBasename, options) {
+  let lines = renderTextReport(report, options).trimEnd().split('\n');
+  if (lines.length > MAX_LOG_LINES) {
+    lines = renderOverviewLines(openFindings(report.findings), options);
+    lines.push('', `The whole list is in ${reportBasename}.`);
+  }
+  const token = randomUUID();
+  process.stdout.write(`::stop-commands::${token}\n`);
+  for (const line of lines) info(line);
+  process.stdout.write(`::${token}::\n`);
+}
 
 /**
  * Run the action. Resolves with the process exit code.
@@ -121,6 +144,11 @@ async function run(env) {
     const incomplete = incompleteReasons(scan.report);
     const complete = scanIsComplete(scan.report, scan.exitCode);
 
+    const textOptions = {
+      repository: env.GITHUB_REPOSITORY,
+      scannerVersion: inputs.version,
+      explainableRules: readExplainableRules(packageRoot),
+    };
     const reportBasename = REPORT_BASENAMES[inputs.format];
     const reportFile = path.join(workspace, reportBasename);
     if (inputs.format === 'json') {
@@ -140,11 +168,7 @@ async function run(env) {
     } else {
       fs.writeFileSync(
         reportFile,
-        renderTextReport(scan.report, {
-          repository: env.GITHUB_REPOSITORY,
-          scannerVersion: inputs.version,
-          explainableRules: readExplainableRules(packageRoot),
-        }),
+        renderTextReport(scan.report, textOptions),
         'utf8',
       );
     }
@@ -160,6 +184,8 @@ async function run(env) {
         `${typeof summary.filesScanned === 'number' ? summary.filesScanned : 0} files; ` +
         `report written to ${reportBasename}`,
     );
+
+    if (count > 0) logFindings(scan.report, reportBasename, textOptions);
 
     if (inputs.t3CodeLinks) {
       try {
@@ -180,7 +206,7 @@ async function run(env) {
     if (scan.exitCode === SCAN_EXIT.findings) {
       error(
         `sentinel-lint found findings at or above the "${inputs.severity}" severity threshold; ` +
-          'see the report file for details',
+          'the log above lists them',
       );
       failed = true;
     }

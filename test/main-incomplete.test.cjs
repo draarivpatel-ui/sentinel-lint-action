@@ -202,3 +202,48 @@ for (const complete of [true, false]) {
     assert.match(log, /::notice::.*1 finding.*fail-on-findings is false/);
   });
 }
+
+async function runAndCapture(t, scanReport, exitCode, extra = {}) {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinel-main-log-'));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const main = loadMainForScan(t, scanReport, exitCode);
+  const write = process.stdout.write;
+  let log = '';
+  process.stdout.write = (chunk) => {
+    log += chunk;
+    return true;
+  };
+  try {
+    const code = await main.run({ GITHUB_WORKSPACE: workspace, GITHUB_OUTPUT: path.join(workspace, 'output'), ...extra });
+    return { code, log };
+  } finally {
+    process.stdout.write = write;
+  }
+}
+
+test('a red step names the findings in the log, whatever the report format is', async (t) => {
+  const hostile = { ...warningFinding(), message: '::error::made up ##[error]made up' };
+  const { code, log } = await runAndCapture(t, report({ findings: [warningFinding(), hostile] }), SCAN_EXIT.findings);
+  assert.equal(code, 1);
+  assert.match(log, /^warning {2}actions\/missing-permissions {2}\.github\/workflows\/ci\.yml:1:1$/m);
+  assert.match(log, /^ {2}fix: Add a workflow level permissions block\.$/m);
+  // Text of the scanned repository stands where the runner reads no commands.
+  const [, token] = /^::stop-commands::(\S{20,})$/m.exec(log);
+  const quiet = log.slice(log.indexOf(token) + token.length, log.indexOf(`::${token}::`));
+  assert.ok(quiet.includes('::error::made up'));
+  assert.ok(!log.includes('##[error]'));
+});
+
+test('a very long report is shortened in the log to what to fix first', async (t) => {
+  const findings = Array.from({ length: 200 }, (_, index) => ({ ...warningFinding(), line: index + 1 }));
+  const { log } = await runAndCapture(t, report({ findings }), SCAN_EXIT.findings);
+  assert.ok(log.split('\n').length < 60);
+  assert.match(log, /200 {2}actions\/missing-permissions/);
+  assert.match(log, /The whole list is in sentinel-lint\.sarif/);
+});
+
+test('a scan without findings adds no list to the log', async (t) => {
+  const { code, log } = await runAndCapture(t, report(), 0);
+  assert.equal(code, 0);
+  assert.doesNotMatch(log, /stop-commands/);
+});

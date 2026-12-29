@@ -94,6 +94,9 @@ private repositories and is good practice everywhere.
 
 ## Report formats
 
+The log of the step lists the findings in every format. When the list is very long, the
+log has what to fix first and the counts by rule, and the report file has the rest.
+
 The action runs one scan in the scanner's machine readable JSON format and
 renders the requested report from it in pure zero-dependency Node.js:
 
