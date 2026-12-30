@@ -48,12 +48,16 @@ if (scanComplete !== 'true') {
         'container/compose-mutable-image',
         'container/mutable-copy-image',
         'repo/python-jinja-autoescape-false',
+        'repo/python-insecure-yaml-load',
+        'terraform/elasticache-at-rest-encryption-disabled',
+        'terraform/memorydb-tls-disabled',
+        'terraform/lb-listener-http',
       ];
       const missing = required.filter((ruleId) => !ruleIds.has(ruleId));
       if (missing.length > 0) {
-        fail(`SARIF is missing the scanner 0.20.0 rules: ${missing.join(', ')}`);
+        fail(`SARIF is missing the scanner 0.21.0 rules: ${missing.join(', ')}`);
       } else {
-        process.stdout.write(`self-test verified: ${count} findings in valid SARIF 2.1.0 output, including the scanner 0.20.0 rules\n`);
+        process.stdout.write(`self-test verified: ${count} findings in valid SARIF 2.1.0 output, including the scanner 0.21.0 rules\n`);
       }
     }
   }
