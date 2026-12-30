@@ -24,7 +24,7 @@ straight into GitHub code scanning.
 ## Choosing an action
 
 The scanner repository also publishes its own composite action as
-`uses: draarivpatel-ui/sentinel-lint@v0.20.0`, documented in
+`uses: draarivpatel-ui/sentinel-lint@v0.21.0`, documented in
 `docs/GITHUB_ACTION.md` there. Use the scanner's action for its native
 inputs, step summaries and baseline support; use this action when you want
 this repository's independently pinned scanner install, simple
@@ -76,7 +76,7 @@ private repositories and is good practice everywhere.
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `version` | `0.20.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
+| `version` | `0.21.0` | Exact semver version of the published `sentinel-lint` npm package. Strict semver is enforced; ranges and tags are rejected. |
 | `path` | `.` | Existing directory or file to scan, relative to the workspace root. Paths resolving outside the real workspace, including through symlinks, are rejected. |
 | `severity` | `warning` | Minimum severity that fails the step: `info`, `warning`, `error` or `critical`. These are the exact severities of the sentinel-lint CLI. |
 | `format` | `sarif` | Report format written into the workspace: `text`, `json` or `sarif`. |
@@ -137,24 +137,33 @@ The scanner's own action calls the error threshold `fail-on: high`; this
 action spells the same gate as `severity: error` with
 `fail-on-findings: 'true'`.
 
-Versions 0.16.0 to 0.20.0 add 13 built-in rules, for a total of 97. They
+Versions 0.16.0 to 0.21.0 add 17 built-in rules, for a total of 101. They
 also follow untrusted text through step outputs, job outputs and
 `$GITHUB_ENV`, read more files before the file limit, and lower some fixed
-test-only `eval` and HTML sink findings from error to warning. Before
-updating, expect both directions:
+test-only `eval` and HTML sink findings from error to warning. The four added
+in 0.21.0 are `repo/python-insecure-yaml-load` for Python YAML loading
+without a loader or with an unsafe loader,
+`terraform/elasticache-at-rest-encryption-disabled` for an ElastiCache
+replication group with at-rest encryption off or left out for the `redis`
+engine, `terraform/memorydb-tls-disabled` for a MemoryDB cluster with TLS
+off, and `terraform/lb-listener-http` for a load balancer listener on plain
+HTTP, while a listener that redirects to HTTPS stays quiet. The S3 ACL check
+now reports `authenticated-read` and no longer reports `website`, which was
+not a canned S3 ACL. Before updating, expect both directions:
 
 - A green step can turn red because new Terraform, Python, container and
-  Docker action rules find problems that 0.15.0 did not check, because
-  workflow output and environment data flow finds more script injection, or
-  because files beyond the old 20,000 file limit are now scanned. The new
-  memory and report-size limits can also make a very large scan incomplete,
-  and an incomplete scan fails by default.
+  Docker action rules find problems that earlier versions did not check,
+  because workflow output and environment data flow finds more script
+  injection, or because files beyond the old 20,000 file limit are now
+  scanned. The new memory and report-size limits can also make a very large
+  scan incomplete, and an incomplete scan fails by default.
 - A red step can turn green where wider shell, PowerShell, cmd, token and
   HTML reading removes false alarms, where a fixed test-only `eval` or HTML
-  sink finding is now a warning while `severity` is `error`, or where a
-  repository between the old and new file limits is now scanned completely.
+  sink finding is now a warning while `severity` is `error`, where `website`
+  is no longer treated as a public S3 ACL, or where a repository between the
+  old and new file limits is now scanned completely.
 
-The complete [scanner changelog](https://github.com/draarivpatel-ui/sentinel-lint/blob/v0.20.0/CHANGELOG.md)
+The complete [scanner changelog](https://github.com/draarivpatel-ui/sentinel-lint/blob/v0.21.0/CHANGELOG.md)
 lists the exact rules, data-flow additions and false-alarm fixes.
 
 ## Incomplete scans
@@ -222,7 +231,7 @@ are built defensively:
 ## What sentinel-lint scans for
 
 `sentinel-lint` is a plugin-first, zero-dependency security policy linter.
-Its 97 built-in rules cover GitHub Actions workflow risks such as
+Its 101 built-in rules cover GitHub Actions workflow risks such as
 `pull_request_target` checkouts of untrusted code and script injection
 through untrusted context interpolation, AI-agent instruction risks, MCP
 configuration weaknesses, Dockerfiles and Compose files, Kubernetes manifests
@@ -246,10 +255,10 @@ the full rule list.
 ```yaml
 - uses: draarivpatel-ui/sentinel-lint-action@v1
   with:
-    version: 0.20.0
+    version: 0.21.0
 ```
 
-The version must be exact semver. An input such as `latest`, `^0.20.0` or any
+The version must be exact semver. An input such as `latest`, `^0.21.0` or any
 string with shell metacharacters fails validation before the download starts. An
 explicit older version such as `0.2.0` still works when a migration needs it.
 
