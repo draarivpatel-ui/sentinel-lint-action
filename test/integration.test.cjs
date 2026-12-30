@@ -204,7 +204,7 @@ test('hostile action text stays copyable in a real text overview and SARIF repor
   assert.equal(await run(textRun.env), 0);
   const text = fs.readFileSync(readOutputs(textRun.outputFile).get('report-file'), 'utf8');
   assert.ok(text.includes('Findings by rule:'), 'the invented workflow must produce a long report overview');
-  assert.match(text, /npx sentinel-lint@0\.20\.0 explain [a-z0-9/-]+/, 'the installed rule reference must select a real explain command');
+  assert.match(text, /npx sentinel-lint@0\.21\.0 explain [a-z0-9/-]+/, 'the installed rule reference must select a real explain command');
   assert.ok(text.includes('::add-mask::'));
   assert.ok(text.includes('::set-output'));
   assert.ok(text.includes('<img src=x>'));
