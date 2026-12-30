@@ -142,11 +142,12 @@ also follow untrusted text through step outputs, job outputs and
 `$GITHUB_ENV`, read more files before the file limit, and lower some fixed
 test-only `eval` and HTML sink findings from error to warning. The four added
 in 0.21.0 are `repo/python-insecure-yaml-load` for Python YAML loading
-without a loader or with an unsafe loader, `terraform/elasticache-at-rest-encryption-disabled`
-for an ElastiCache replication group with at-rest encryption off or left out
-for the `redis` engine, `terraform/memorydb-tls-disabled` for a MemoryDB
-cluster with TLS off, and `terraform/lb-listener-http` for a load balancer
-listener on plain HTTP, while a listener that redirects to HTTPS stays quiet. The S3 ACL check
+without a loader or with an unsafe loader,
+`terraform/elasticache-at-rest-encryption-disabled` for an ElastiCache
+replication group with at-rest encryption off or left out for the `redis`
+engine, `terraform/memorydb-tls-disabled` for a MemoryDB cluster with TLS
+off, and `terraform/lb-listener-http` for a load balancer listener on plain
+HTTP, while a listener that redirects to HTTPS stays quiet. The S3 ACL check
 now reports `authenticated-read` and no longer reports `website`, which was
 not a canned S3 ACL. Before updating, expect both directions:
 
